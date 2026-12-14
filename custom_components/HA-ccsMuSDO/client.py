@@ -1,0 +1,543 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+import re
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+
+from Crypto.Cipher import DES3
+from Crypto.Util.Padding import pad, unpad
+
+from .const import BLOCK_SIZE, DEFAULT_PORT, DEFAULT_USERNAME, SALT
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class CCSMuSDOError(Exception):
+    """Basisfout voor communicatie met het ccsMuSDO-paneel."""
+
+
+class CCSMuSDODisconnectedError(CCSMuSDOError):
+    """Fout wanneer de verbinding handmatig is uitgeschakeld."""
+
+
+@dataclass
+class TroubleInfo:
+    trouble_id: str
+    name: str
+    trouble_code: str | None = None
+    source_code: str | None = None
+
+
+@dataclass
+class AreaInfo:
+    area_id: str
+    name: str
+    curr_state: int | None = None
+    open_zones: list[str] = field(default_factory=list)
+    troubles: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ZoneInfo:
+    zone_id: str
+    name: str
+    curr_state: int | None = None
+    zone_type: str | None = None
+    bypass: str | None = None
+    options: int | None = None
+    areas: list[str] = field(default_factory=list)
+
+
+@dataclass
+class PanelSnapshot:
+    areas: dict[str, AreaInfo] = field(default_factory=dict)
+    zones: dict[str, ZoneInfo] = field(default_factory=dict)
+    troubles: dict[str, TroubleInfo] = field(default_factory=dict)
+
+
+def derive_3des_key(device_key: str) -> bytes:
+    digest = hashlib.sha256((SALT + device_key).encode("utf-8")).digest()
+    return digest[:24]
+
+
+def encrypt_xml(xml_payload: str, key_24: bytes) -> bytes:
+    cipher = DES3.new(key_24, DES3.MODE_ECB)
+    padded = pad(xml_payload.encode("utf-8"), BLOCK_SIZE)
+    return cipher.encrypt(padded)
+
+
+def decrypt_blocks(data: bytes, key_24: bytes) -> str:
+    cipher = DES3.new(key_24, DES3.MODE_ECB)
+    decrypted = cipher.decrypt(data)
+    try:
+        text = unpad(decrypted, BLOCK_SIZE).decode("utf-8", errors="replace")
+    except ValueError:
+        text = decrypted.decode("utf-8", errors="replace")
+    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
+
+
+def sanitize_xml(raw_xml: str) -> str:
+    return re.sub(
+        r"&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)",
+        "&amp;",
+        raw_xml,
+    )
+
+
+def extract_xml_chunks(buffer: str) -> tuple[list[str], str]:
+    chunks: list[str] = []
+    remaining = buffer
+
+    while remaining:
+        if not remaining.lstrip():
+            remaining = ""
+            break
+
+        start_idx = remaining.find("<")
+        if start_idx == -1:
+            break
+        if start_idx > 0:
+            remaining = remaining[start_idx:]
+
+        tag_end = 1
+        while tag_end < len(remaining) and remaining[tag_end] not in (" ", ">", "/", "\r", "\n", "\t"):
+            tag_end += 1
+
+        if tag_end >= len(remaining):
+            break
+
+        root_tag = remaining[1:tag_end]
+        if root_tag.startswith("?xml"):
+            decl_end = remaining.find("?>")
+            if decl_end == -1:
+                break
+            remaining = remaining[decl_end + 2 :].lstrip()
+            continue
+
+        if remaining[tag_end : tag_end + 2] == "/>":
+            chunks.append(remaining[: tag_end + 2])
+            remaining = remaining[tag_end + 2 :]
+            continue
+
+        closing_tag = f"</{root_tag}>"
+        close_idx = remaining.find(closing_tag)
+        if close_idx == -1:
+            break
+
+        end_idx = close_idx + len(closing_tag)
+        chunks.append(remaining[:end_idx])
+        remaining = remaining[end_idx:]
+
+    return chunks, remaining
+
+
+def _extract_result_error(raw_xml: str) -> str | None:
+    """Controleert of een XML-bericht een geweigerde opdracht (<RESULT errorcode < 0>) bevat."""
+    try:
+        root = ET.fromstring(sanitize_xml(raw_xml))
+    except ET.ParseError:
+        return None
+
+    if root.tag != "RESULT":
+        return None
+
+    err_code_raw = root.attrib.get("errorcode")
+    err_msg = " ".join((root.findtext("ERRORMSG") or "").split()).strip()
+
+    if err_code_raw is not None:
+        try:
+            err_code = int(err_code_raw)
+        except ValueError:
+            err_code = 0
+        if err_code < 0:
+            return err_msg or f"Paneel weigerde opdracht (errorcode={err_code})"
+
+    return None
+
+
+class CCSMuSDOClient:
+    def __init__(
+        self,
+        host: str,
+        pincode: str,
+        device_key: str,
+        port: int = DEFAULT_PORT,
+        username: str = DEFAULT_USERNAME,
+    ) -> None:
+        self.host = host
+        self.port = port
+        self.pincode = pincode
+        self.username = username
+        self.key_24 = derive_3des_key(device_key)
+        self._reader: asyncio.StreamReader | None = None
+        self._writer: asyncio.StreamWriter | None = None
+        self._cipher_buf = bytearray()
+        self._plain_buf = ""
+        self._io_lock = asyncio.Lock()
+        self._logged_in = False
+        self._connection_enabled = True
+
+    @property
+    def connection_enabled(self) -> bool:
+        return self._connection_enabled
+
+    @property
+    def is_connected(self) -> bool:
+        return bool(
+            self._connection_enabled
+            and self._logged_in
+            and self._writer is not None
+            and not self._writer.is_closing()
+        )
+
+    async def set_connection_enabled(self, enabled: bool) -> None:
+        async with self._io_lock:
+            self._connection_enabled = enabled
+            if not enabled:
+                await self._close_unlocked()
+            else:
+                await self._ensure_authenticated_unlocked()
+
+    async def connect(self, timeout: float = 4.0) -> None:
+        async with self._io_lock:
+            await self._connect_unlocked(timeout=timeout)
+
+    async def _connect_unlocked(self, timeout: float = 4.0) -> None:
+        if not self._connection_enabled:
+            raise CCSMuSDODisconnectedError("Verbinding met ccsMuSDO is uitgeschakeld.")
+        if self._writer and not self._writer.is_closing():
+            return
+        self._cipher_buf.clear()
+        self._plain_buf = ""
+        self._logged_in = False
+        self._reader, self._writer = await asyncio.wait_for(
+            asyncio.open_connection(self.host, self.port),
+            timeout=timeout,
+        )
+
+    async def close(self) -> None:
+        async with self._io_lock:
+            await self._close_unlocked()
+
+    async def _close_unlocked(self) -> None:
+        self._logged_in = False
+        if self._writer:
+            self._writer.close()
+            try:
+                await asyncio.wait_for(self._writer.wait_closed(), timeout=2.0)
+            except Exception:
+                pass
+        self._reader = None
+        self._writer = None
+
+    async def _ensure_authenticated_unlocked(self) -> None:
+        await self._connect_unlocked()
+        if self._logged_in:
+            return
+        login_xml = f"<LOGIN><USERNAME>{self.username}</USERNAME><PASS>{self.pincode}</PASS></LOGIN>"
+        responses = await self._send_and_read_unlocked(
+            login_xml, wait_seconds=0.8, tail_seconds=0.1
+        )
+        for raw in responses:
+            err = _extract_result_error(raw)
+            if err:
+                raise CCSMuSDOError(f"Login mislukt: {err}")
+        self._logged_in = True
+
+    async def _send_and_read_unlocked(
+        self,
+        xml_str: str,
+        wait_seconds: float = 0.7,
+        tail_seconds: float = 0.1,
+    ) -> list[str]:
+        if not self._connection_enabled:
+            raise CCSMuSDODisconnectedError("Verbinding met ccsMuSDO is uitgeschakeld.")
+        if not self._writer or not self._reader:
+            raise CCSMuSDOError("Socket niet verbonden.")
+
+        try:
+            self._writer.write(encrypt_xml(xml_str, self.key_24))
+            await asyncio.wait_for(self._writer.drain(), timeout=2.5)
+        except Exception as err:
+            await self._close_unlocked()
+            raise CCSMuSDOError(f"Schrijven naar paneel mislukt: {err}") from err
+
+        received: list[str] = []
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + wait_seconds
+
+        while True:
+            if not self._connection_enabled:
+                raise CCSMuSDODisconnectedError("Verbinding met ccsMuSDO is uitgeschakeld.")
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                break
+            try:
+                data = await asyncio.wait_for(self._reader.read(4096), timeout=remaining)
+                if not data:
+                    await self._close_unlocked()
+                    raise CCSMuSDOError("Paneel heeft verbinding gesloten (EOF).")
+
+                self._cipher_buf.extend(data)
+                usable = (len(self._cipher_buf) // BLOCK_SIZE) * BLOCK_SIZE
+                if usable > 0:
+                    block_bytes = bytes(self._cipher_buf[:usable])
+                    del self._cipher_buf[:usable]
+                    self._plain_buf += decrypt_blocks(block_bytes, self.key_24)
+
+                chunks, self._plain_buf = extract_xml_chunks(self._plain_buf)
+                for chunk in chunks:
+                    received.append(chunk)
+                    deadline = max(deadline, loop.time() + tail_seconds)
+            except asyncio.TimeoutError:
+                if not received and self._logged_in:
+                    await self._close_unlocked()
+                    raise CCSMuSDOError("Geen reactie van paneel binnen timeout.")
+                break
+            except OSError as err:
+                await self._close_unlocked()
+                raise CCSMuSDOError(f"Netwerkfout bij lezen van paneel: {err}") from err
+
+        return received
+
+    async def async_fetch_snapshot(self, previous: PanelSnapshot | None = None) -> PanelSnapshot:
+        async with self._io_lock:
+            if not self._connection_enabled:
+                raise CCSMuSDODisconnectedError("Verbinding met ccsMuSDO is uitgeschakeld.")
+            try:
+                await self._ensure_authenticated_unlocked()
+                snapshot = PanelSnapshot(
+                    areas={k: AreaInfo(**v.__dict__) for k, v in (previous.areas.items() if previous else {})},
+                    zones={k: ZoneInfo(**v.__dict__) for k, v in (previous.zones.items() if previous else {})},
+                    troubles={
+                        k: TroubleInfo(**v.__dict__)
+                        for k, v in (previous.troubles.items() if previous else {})
+                    },
+                )
+
+                messages = []
+                for xml_cmd in (
+                    '<QUERY type="CONFIG" class="AREA"/>',
+                    '<QUERY type="DIAGNOSTICS" class="AREA"/>',
+                    '<QUERY type="CONFIG" class="INPUT"/>',
+                    '<QUERY type="STATE" class="INPUT"/>',
+                    '<QUERY type="TROUBLES"/>',
+                ):
+                    messages.extend(
+                        await self._send_and_read_unlocked(
+                            xml_cmd, wait_seconds=0.65, tail_seconds=0.08
+                        )
+                    )
+
+                for raw in messages:
+                    self._apply_xml_to_snapshot(raw, snapshot)
+
+                return snapshot
+            except CCSMuSDODisconnectedError:
+                raise
+            except Exception as err:
+                await self._close_unlocked()
+                raise CCSMuSDOError(str(err)) from err
+
+    async def async_set_area_state(
+        self, area_id: str, new_state: int, previous: PanelSnapshot | None = None
+    ) -> PanelSnapshot:
+        async with self._io_lock:
+            if not self._connection_enabled:
+                raise CCSMuSDODisconnectedError("Verbinding met ccsMuSDO is uitgeschakeld.")
+            try:
+                await self._ensure_authenticated_unlocked()
+                cmd = f'<SET class="AREA" id="{area_id}"><NEW_STATE>{new_state}</NEW_STATE></SET>'
+                responses = await self._send_and_read_unlocked(
+                    cmd, wait_seconds=0.5, tail_seconds=0.08
+                )
+
+                for raw in responses:
+                    err = _extract_result_error(raw)
+                    if err:
+                        raise CCSMuSDOError(err)
+
+                await asyncio.sleep(0.15)
+                diag_responses = await self._send_and_read_unlocked(
+                    '<QUERY type="DIAGNOSTICS" class="AREA"/>',
+                    wait_seconds=0.5,
+                    tail_seconds=0.08,
+                )
+
+                snapshot = PanelSnapshot(
+                    areas={k: AreaInfo(**v.__dict__) for k, v in (previous.areas.items() if previous else {})},
+                    zones={k: ZoneInfo(**v.__dict__) for k, v in (previous.zones.items() if previous else {})},
+                    troubles={
+                        k: TroubleInfo(**v.__dict__)
+                        for k, v in (previous.troubles.items() if previous else {})
+                    },
+                )
+                for raw in responses + diag_responses:
+                    self._apply_xml_to_snapshot(raw, snapshot)
+
+                area = snapshot.areas.get(area_id)
+                if (
+                    new_state != 1
+                    and area is not None
+                    and area.curr_state == 1
+                    and (area.open_zones or area.troubles)
+                ):
+                    reasons: list[str] = []
+                    if area.open_zones:
+                        reasons.append(f"open zones: {', '.join(area.open_zones)}")
+                    if area.troubles:
+                        reasons.append(f"storingen: {', '.join(area.troubles)}")
+                    raise CCSMuSDOError(
+                        f"Systeem niet gereed om in te schakelen ({'; '.join(reasons)})."
+                    )
+
+                return snapshot
+            except CCSMuSDODisconnectedError:
+                raise
+            except Exception as err:
+                await self._close_unlocked()
+                raise CCSMuSDOError(str(err)) from err
+
+    async def async_set_zone_bypass(
+        self, zone_id: str, bypass: int, previous: PanelSnapshot | None = None
+    ) -> PanelSnapshot:
+        async with self._io_lock:
+            if not self._connection_enabled:
+                raise CCSMuSDODisconnectedError("Verbinding met ccsMuSDO is uitgeschakeld.")
+            try:
+                await self._ensure_authenticated_unlocked()
+                cmd = f'<SET class="INPUT" id="{zone_id}"><BYPASS>{bypass}</BYPASS></SET>'
+                responses = await self._send_and_read_unlocked(
+                    cmd, wait_seconds=0.55, tail_seconds=0.08
+                )
+                for raw in responses:
+                    err = _extract_result_error(raw)
+                    if err:
+                        raise CCSMuSDOError(err)
+
+                await asyncio.sleep(0.2)
+                state_responses = await self._send_and_read_unlocked(
+                    '<QUERY type="STATE" class="INPUT"/>',
+                    wait_seconds=0.55,
+                    tail_seconds=0.08,
+                )
+
+                snapshot = PanelSnapshot(
+                    areas={k: AreaInfo(**v.__dict__) for k, v in (previous.areas.items() if previous else {})},
+                    zones={k: ZoneInfo(**v.__dict__) for k, v in (previous.zones.items() if previous else {})},
+                    troubles={
+                        k: TroubleInfo(**v.__dict__)
+                        for k, v in (previous.troubles.items() if previous else {})
+                    },
+                )
+                for raw in responses + state_responses:
+                    self._apply_xml_to_snapshot(raw, snapshot)
+
+                zone = snapshot.zones.get(zone_id)
+                if zone is not None:
+                    zone.bypass = str(bypass)
+
+                return snapshot
+            except CCSMuSDODisconnectedError:
+                raise
+            except Exception as err:
+                await self._close_unlocked()
+                raise CCSMuSDOError(str(err)) from err
+
+    @staticmethod
+    def _apply_xml_to_snapshot(raw_xml: str, snapshot: PanelSnapshot) -> None:
+        try:
+            root = ET.fromstring(sanitize_xml(raw_xml))
+        except ET.ParseError as exc:
+            _LOGGER.debug("Kon XML-fragment niet parsen: %s", exc)
+            return
+
+        if root.tag == "RESULT" and root.attrib.get("type") == "TROUBLES":
+            updated_troubles: dict[str, TroubleInfo] = {}
+            for idx, tr_el in enumerate(root.findall(".//TROUBLE"), start=1):
+                tid = (tr_el.attrib.get("id") or str(idx)).strip()
+                name = " ".join((tr_el.findtext("NAME") or f"Trouble {tid}").split())
+                tcode = (tr_el.findtext("TROUBLE_CODE") or "").strip() or None
+                scode = (tr_el.findtext("SOURCE_CODE") or "").strip() or None
+                updated_troubles[tid] = TroubleInfo(
+                    trouble_id=tid,
+                    name=name,
+                    trouble_code=tcode,
+                    source_code=scode,
+                )
+            snapshot.troubles = updated_troubles
+
+        for area_el in root.findall(".//AREA"):
+            aid = (area_el.attrib.get("id") or "").strip()
+            if not aid:
+                continue
+            area = snapshot.areas.get(aid) or AreaInfo(area_id=aid, name=f"Area {aid}")
+
+            name = (area_el.findtext("NAME") or "").strip()
+            if name:
+                area.name = name
+
+            curr_state = (area_el.findtext("CURR_STATE") or "").strip()
+            if curr_state.isdigit():
+                area.curr_state = int(curr_state)
+
+            open_zone_els = area_el.findall("./OPEN_ZONES/OPEN_ZONE")
+            if open_zone_els:
+                area.open_zones = [
+                    " ".join((oz.findtext("NAME") or oz.attrib.get("id") or "").split())
+                    for oz in open_zone_els
+                ]
+            elif area_el.find("./OPEN_ZONES") is not None:
+                area.open_zones = []
+
+            trouble_els = area_el.findall("./TROUBLES/TROUBLE")
+            if trouble_els:
+                area.troubles = [
+                    " ".join((tr.findtext("NAME") or tr.attrib.get("id") or "").split())
+                    for tr in trouble_els
+                ]
+            elif area_el.find("./TROUBLES") is not None:
+                area.troubles = []
+
+            snapshot.areas[aid] = area
+
+        for inp_el in root.findall(".//INPUT"):
+            zid = (inp_el.attrib.get("id") or "").strip()
+            if not zid:
+                continue
+            zone = snapshot.zones.get(zid) or ZoneInfo(zone_id=zid, name=f"Zone {zid}")
+
+            name = (inp_el.findtext("NAME") or "").strip()
+            if name:
+                zone.name = name
+
+            ztype = (inp_el.findtext("TYPE") or "").strip()
+            if ztype:
+                zone.zone_type = ztype
+
+            bypass_el = inp_el.find("BYPASS")
+            if bypass_el is not None and bypass_el.text is not None:
+                bypass = bypass_el.text.strip()
+                if bypass != "":
+                    zone.bypass = bypass
+
+            options = (inp_el.findtext("OPTIONS") or "").strip()
+            if options.isdigit():
+                zone.options = int(options)
+
+            curr_state = (inp_el.findtext("CURR_STATE") or "").strip()
+            if curr_state.isdigit():
+                zone.curr_state = int(curr_state)
+
+            area_refs = [
+                (a.attrib.get("id") or "").strip()
+                for a in inp_el.findall("./AREAS/AREA")
+                if (a.attrib.get("id") or "").strip()
+            ]
+            if area_refs:
+                zone.areas = area_refs
+
+            snapshot.zones[zid] = zone

@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+from homeassistant.components.sensor import SensorEntity
+from homeassistant.const import CONF_HOST
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .client import PanelSnapshot, ZoneInfo
+from .const import DOMAIN
+from .coordinator import CCSMuSDOConfigEntry, CCSMuSDODataCoordinator
+
+
+def _has_bit(value: int, bit: int) -> bool:
+    """Controleert of 0-based bit-index aanstaat (dec2bin(x, n) => bit n-1)."""
+    return bool(value & (1 << bit))
+
+
+def _active_bits(value: int, max_bit: int = 15) -> list[int]:
+    return [bit for bit in range(max_bit + 1) if _has_bit(value, bit)]
+
+
+def _classify_zone_state(state: int | None) -> str | None:
+    """
+    Vertaalt CURR_STATE naar paneelstatus voor de zone-sensor:
+    - 'bypassed'
+    - 'trouble'
+    - 'tamper'
+    - 'open'
+    - 'safe'
+    """
+    if state is None:
+        return None
+
+    b0 = _has_bit(state, 0)  # dec2bin(..., 1)
+    b1 = _has_bit(state, 1)  # dec2bin(..., 2)
+    b2 = _has_bit(state, 2)  # dec2bin(..., 3)
+    b6 = _has_bit(state, 6)  # dec2bin(..., 7)
+    b7 = _has_bit(state, 7)  # dec2bin(..., 8)
+
+    if b7:
+        return "bypassed"
+    if (b0 and b1 and not b2) or (not b0 and b1 and b2 and b6):
+        return "trouble"
+    if not b0 and b1 and not b2:
+        return "tamper"
+    if (b0 and b1 and b2) or (not b0 and not b1 and b2):
+        return "open"
+    if b0 and not b1 and not b2:
+        return "safe"
+    return f"state_{state}"
+
+
+def _icon_for_state(status: str | None) -> str:
+    if status == "safe":
+        return "mdi:shield-check"
+    if status == "open":
+        return "mdi:door-open"
+    if status == "tamper":
+        return "mdi:shield-alert"
+    if status == "trouble":
+        return "mdi:alert-circle"
+    if status == "bypassed":
+        return "mdi:shield-off"
+    return "mdi:help-circle-outline"
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: CCSMuSDOConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    coordinator = entry.runtime_data
+    snapshot: PanelSnapshot | None = coordinator.data
+    if not snapshot:
+        return
+
+    entities = [
+        CCSMuSDOZoneSensor(coordinator, entry, zone_id)
+        for zone_id in sorted(
+            snapshot.zones.keys(),
+            key=lambda item: int(item) if item.isdigit() else 999999,
+        )
+    ]
+    async_add_entities(entities)
+
+
+class CCSMuSDOZoneSensor(
+    CoordinatorEntity[CCSMuSDODataCoordinator], SensorEntity
+):
+    """Enkele sensor per zone met paneelstatus als hoofdwaarde en details in attributen."""
+
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        coordinator: CCSMuSDODataCoordinator,
+        entry: CCSMuSDOConfigEntry,
+        zone_id: str,
+    ) -> None:
+        super().__init__(coordinator)
+        self._entry = entry
+        self._zone_id = zone_id
+        self._attr_unique_id = f"{entry.entry_id}_zone_sensor_{zone_id}"
+
+        zone = self._zone
+        self._attr_name = zone.name if zone else f"Zone {zone_id}"
+
+        host = entry.data.get(CONF_HOST, entry.entry_id)
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name=f"ASB ccsMuSDO ({host})",
+            manufacturer="ASB Security",
+            model="ccsMuSDO CCS7100",
+        )
+
+    @property
+    def _zone(self) -> ZoneInfo | None:
+        if not self.coordinator.data:
+            return None
+        return self.coordinator.data.zones.get(self._zone_id)
+
+    @property
+    def available(self) -> bool:
+        return bool(
+            super().available
+            and self.coordinator.connection_enabled
+            and self.coordinator.last_update_success
+            and self.coordinator.data is not None
+        )
+
+    @property
+    def native_value(self) -> str | None:
+        zone = self._zone
+        if zone is None:
+            return None
+        return _classify_zone_state(zone.curr_state)
+
+    @property
+    def icon(self) -> str:
+        return _icon_for_state(self.native_value)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object]:
+        zone = self._zone
+        if zone is None:
+            return {}
+
+        status = _classify_zone_state(zone.curr_state)
+        bits = _active_bits(zone.curr_state) if zone.curr_state is not None else []
+        bypass_flag = zone.bypass in ("1", "true", "True")
+
+        return {
+            "zone_id": zone.zone_id,
+            "zone_type": zone.zone_type,
+            "raw_curr_state": zone.curr_state,
+            "active_bits": bits,
+            "open": status == "open",
+            "safe": status == "safe",
+            "tamper": status == "tamper",
+            "trouble": status == "trouble",
+            "bypassed": status == "bypassed" or bypass_flag,
+            "bypass_raw": zone.bypass,
+            "areas": zone.areas,
+        }

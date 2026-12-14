@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant import config_entries
+from homeassistant.const import CONF_HOST, CONF_PIN, CONF_PORT
+from homeassistant.data_entry_flow import FlowResult
+
+from .client import CCSMuSDOClient, CCSMuSDOError
+from .const import CONF_DEVICE_KEY, DEFAULT_PORT, DEFAULT_SCAN_INTERVAL, DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class CCSMuSDOConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+    """Config flow voor ASB Security ccsMuSDO."""
+
+    VERSION = 1
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            host = user_input[CONF_HOST].strip()
+            port = int(user_input.get(CONF_PORT, DEFAULT_PORT))
+            pin = user_input[CONF_PIN].strip()
+            device_key = user_input[CONF_DEVICE_KEY].strip()
+
+            await self.async_set_unique_id(f"{host}:{port}")
+            self._abort_if_unique_id_configured()
+
+            client = CCSMuSDOClient(
+                host=host,
+                pincode=pin,
+                device_key=device_key,
+                port=port,
+            )
+
+            try:
+                await client.async_fetch_snapshot()
+            except CCSMuSDOError as err:
+                _LOGGER.warning("Verbindingstest met ccsMuSDO mislukt: %s", err)
+                errors["base"] = "cannot_connect"
+            except Exception:
+                _LOGGER.exception("Onverwachte fout tijdens verbindingstest met ccsMuSDO")
+                errors["base"] = "unknown"
+            finally:
+                await client.close()
+
+            if not errors:
+                return self.async_create_entry(
+                    title=f"ccsMuSDO ({host})",
+                    data={
+                        CONF_HOST: host,
+                        CONF_PORT: port,
+                        CONF_PIN: pin,
+                        CONF_DEVICE_KEY: device_key,
+                    },
+                )
+
+        data_schema = vol.Schema(
+            {
+                vol.Required(CONF_HOST): str,
+                vol.Optional(CONF_PORT, default=DEFAULT_PORT): int,
+                vol.Required(CONF_PIN): str,
+                vol.Required(CONF_DEVICE_KEY): str,
+            }
+        )
+
+        return self.async_show_form(
+            step_id="user",
+            data_schema=data_schema,
+            errors=errors,
+        )
+
+    @staticmethod
+    def async_get_options_flow(
+        config_entry: config_entries.ConfigEntry,
+    ) -> CCSMuSDOOptionsFlow:
+        return CCSMuSDOOptionsFlow(config_entry)
+
+
+class CCSMuSDOOptionsFlow(config_entries.OptionsFlow):
+    """Opties zoals poll-interval."""
+
+    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
+        self._config_entry = config_entry
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        if user_input is not None:
+            return self.async_create_entry(title="", data=user_input)
+
+        current_interval = self._config_entry.options.get(
+            "scan_interval", DEFAULT_SCAN_INTERVAL
+        )
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional("scan_interval", default=current_interval): vol.All(
+                        int, vol.Range(min=5, max=300)
+                    )
+                }
+            ),
+        )
