@@ -1,6 +1,6 @@
 {
-  "domain": "asb_musdo",
-  "name": "ASB Security ccsMuSDO",
+  "domain": "HA-ccsMuSDO",
+  "name": "ccsMuSDO",
   "codeowners": [],
   "config_flow": true,
   "documentation": "https://github.com/home-assistant/core",
