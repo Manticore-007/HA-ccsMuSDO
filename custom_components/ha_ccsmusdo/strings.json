@@ -1,0 +1,33 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "ASB Security ccsMuSDO",
+        "description": "Verbind lokaal met het ccsMuSDO-alarmpaneel.",
+        "data": {
+          "host": "IP-adres of hostnaam",
+          "port": "TCP-poort",
+          "pin": "Pincode",
+          "device_key": "Device key"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Kan geen verbinding maken of inloggen op het paneel.",
+      "unknown": "Er is een onverwachte fout opgetreden."
+    },
+    "abort": {
+      "already_configured": "Dit paneel is al geconfigureerd."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "ccsMuSDO-opties",
+        "data": {
+          "scan_interval": "Poll-interval (seconden)"
+        }
+      }
+    }
+  }
+}
