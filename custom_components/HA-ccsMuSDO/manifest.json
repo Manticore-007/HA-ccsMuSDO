@@ -1,5 +1,5 @@
 {
-  "domain": "HA-ccsMuSDO",
+  "domain": "ha-ccsmusdo",
   "name": "ccsMuSDO",
   "codeowners": [],
   "config_flow": true,
