@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-DOMAIN = "asb_musdo"
+DOMAIN = "ha-ccsmusdo"
 
 CONF_DEVICE_KEY = "device_key"
 
