@@ -1,7 +1,6 @@
 # ccsMuSDO for Home Assistant
 
-<img width="640" height="320" alt="HA-ccsMuSDO" src="https://github.com/user-attachments/assets/4de7ec18-7fce-42f3-b944-c565d7e87373" />
-
+<img width="1280" height="640" alt="preview" src="https://github.com/user-attachments/assets/8c783ee3-6375-40af-ba3e-524f5d7d722e" />
 
 Local integration for the ccsMuSDO alarm system by ASB Security via encrypted (3DES/ECB) XML communication over TCP.
 
@@ -11,6 +10,9 @@ Local integration for the ccsMuSDO alarm system by ASB Security via encrypted (3
 - **Switches:**
   - `Connection` under *Controls* to toggle the TCP connection on/off.
   - Zone bypass switches (`EntityCategory.CONFIG`) to bypass zones.
+
+> **Tested Hardware & Firmware**  
+> This integration has been tested with an **CCS7100** running firmware **V2.69_R7** on PCB hardware version **2.6**. Behavior on other models, firmware revisions, or hardware versions may vary.
 
 ## ⚠️ Disclaimer
 
