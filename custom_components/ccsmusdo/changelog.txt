@@ -1,4 +1,4 @@
-0.2.0-alpha (in development)
+0.2.0-alpha
 ------------------------------------------------------------------------
 Feature: add changelog.txt
 Feature: add correct strings to configure menu
@@ -7,4 +7,6 @@ Feature: add scan interval config
 
 0.3.0-alpha (in development)
 ------------------------------------------------------------------------
-Feature: add auto-discovery
+Feature: add DHCP auto-discovery with MAC address display and automatic host updates
+Fix: unify config flow unique_id handling and add dhcp and scan_interval strings
+Feature: add posibility to set colors of keypads

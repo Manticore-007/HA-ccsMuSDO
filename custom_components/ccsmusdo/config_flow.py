@@ -26,6 +26,7 @@ class CCSMuSDOConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._discovered_host: str | None = None
+        self._discovered_mac: str | None = None
 
     async def async_step_dhcp(
         self, discovery_info: DhcpServiceInfo
@@ -37,6 +38,7 @@ class CCSMuSDOConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             else None
         )
         if formatted_mac:
+            self._discovered_mac = formatted_mac
             await self.async_set_unique_id(formatted_mac)
             self._abort_if_unique_id_configured(
                 updates={CONF_HOST: discovery_info.ip}
@@ -66,8 +68,9 @@ class CCSMuSDOConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 user_input.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
             )
 
-            await self.async_set_unique_id(f"{host}:{port}")
-            self._abort_if_unique_id_configured()
+            unique_id = self._discovered_mac or f"{host}:{port}"
+            await self.async_set_unique_id(unique_id)
+            self._abort_if_unique_id_configured(updates={CONF_HOST: host})
 
             client = CCSMuSDOClient(
                 host=host,

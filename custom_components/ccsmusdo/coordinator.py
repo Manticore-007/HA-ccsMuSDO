@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 import logging
+import time
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -14,6 +15,7 @@ from .client import (
     CCSMuSDOClient,
     CCSMuSDODisconnectedError,
     CCSMuSDOError,
+    KeypadInfo,
     PanelSnapshot,
     ZoneInfo,
 )
@@ -266,6 +268,7 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         )
         self.client = client
         self.entry = entry
+        self._keypad_write_until: float = 0.0
 
     @property
     def connection_enabled(self) -> bool:
@@ -398,8 +401,18 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
                 udid=self.client.udid,
             )
 
+        previous_snapshot = self.data
         try:
-            return await self.client.async_fetch_snapshot(previous=self.data)
+            snapshot = await self.client.async_fetch_snapshot(previous=previous_snapshot)
+            if (
+                previous_snapshot is not None
+                and time.monotonic() < self._keypad_write_until
+            ):
+                snapshot.keypads = {
+                    k: KeypadInfo(**v.__dict__)
+                    for k, v in previous_snapshot.keypads.items()
+                }
+            return snapshot
         except CCSMuSDODisconnectedError:
             if self.data is not None:
                 self.data.session_started_at = None
@@ -456,4 +469,36 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         except CCSMuSDOError as err:
             raise UpdateFailed(str(err)) from err
 
+        self.async_set_updated_data(snapshot)
+
+    async def async_set_keypad_rgb(
+        self,
+        keypad_id: str,
+        channel_key: str,
+        rgb: tuple[int, int, int],
+    ) -> None:
+        """Update one RGB color group on a keypad optimistically without UI bounce."""
+        previous_snapshot = self.data
+        self._keypad_write_until = time.monotonic() + 3.0
+
+        if previous_snapshot is not None:
+            optimistic = self.client._new_snapshot(previous_snapshot)
+            kp = optimistic.keypads.get(keypad_id)
+            if kp is not None:
+                setattr(kp, channel_key, rgb)
+                self.async_set_updated_data(optimistic)
+
+        kwargs: dict[str, tuple[int, int, int]] = {channel_key: rgb}
+        try:
+            snapshot = await self.client.async_set_keypad_colors(
+                keypad_id=keypad_id,
+                previous=self.data or previous_snapshot,
+                **kwargs,
+            )
+        except CCSMuSDOError as err:
+            if previous_snapshot is not None:
+                self.async_set_updated_data(previous_snapshot)
+            raise UpdateFailed(str(err)) from err
+
+        self._keypad_write_until = time.monotonic() + 3.0
         self.async_set_updated_data(snapshot)

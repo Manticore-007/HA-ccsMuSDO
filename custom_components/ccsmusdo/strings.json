@@ -1,6 +1,10 @@
 {
   "config": {
     "step": {
+      "dhcp": {
+        "title": "{name}",
+        "description": "ccsMuSDO-paneel gedetecteerd op {host}. Vul de pincode en WUI mCCS-sleutel in om de verbinding te voltooien."
+      },
       "user": {
         "title": "ccsMuSDO",
         "description": "Verbind lokaal met het ccsMuSDO-alarmpaneel.",
@@ -8,7 +12,8 @@
           "host": "IP-adres of hostnaam",
           "port": "TCP-poort",
           "pin": "Pincode",
-          "device_key": "WUI mCCS sleutel"
+          "device_key": "WUI mCCS sleutel",
+          "scan_interval": "Poll-interval (seconden)"
         }
       }
     },

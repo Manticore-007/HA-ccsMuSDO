@@ -2,8 +2,8 @@
   "config": {
     "step": {
       "user": {
-        "title": "Voeg ccsMuSDO apparaat toe",
-        "description": "Verbind lokaal met het ccsMuSDO-alarmpaneel.",
+        "title": "Verbind lokaal met het ccsMuSDO-alarmpaneel.",
+        "description": "Deze integratie is niet ontwikkeld of goedgekeurd door ASB Security. Gebruik is volledig op eigen risico en kan invloed hebben op geldende beveiligingsnormen, certificeringen of verzekeringsvoorwaarden in jouw land.",
         "data": {
           "host": "IP-adres of hostnaam",
           "port": "TCP-poort",

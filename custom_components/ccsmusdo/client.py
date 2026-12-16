@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import logging
 import re
 import xml.dom.minidom
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
 
 from Crypto.Cipher import DES3
 from Crypto.Util.Padding import pad, unpad
@@ -55,10 +55,23 @@ class ZoneInfo:
 
 
 @dataclass
+class KeypadInfo:
+    keypad_id: str
+    name: str
+    device_id: str | None = None
+    blank_delay: int = 0
+    color_key_active: tuple[int, int, int] = (255, 255, 255)
+    color_key_deactive: tuple[int, int, int] = (0, 0, 0)
+    color_amb_active: tuple[int, int, int] = (255, 255, 255)
+    color_amb_deactive: tuple[int, int, int] = (0, 0, 0)
+
+
+@dataclass
 class PanelSnapshot:
     areas: dict[str, AreaInfo] = field(default_factory=dict)
     zones: dict[str, ZoneInfo] = field(default_factory=dict)
     troubles: dict[str, TroubleInfo] = field(default_factory=dict)
+    keypads: dict[str, KeypadInfo] = field(default_factory=dict)
     product: str | None = None
     version: str | None = None
     udid: str | None = None
@@ -129,6 +142,32 @@ def _format_xml(raw_xml: str) -> str:
         return "\n".join(line for line in lines if line.strip())
     except Exception:
         return raw_xml
+
+
+def _clamp_channel(raw_val: str | None, fallback: int) -> int:
+    if raw_val is None:
+        return fallback
+    cleaned = raw_val.strip()
+    if not cleaned:
+        return fallback
+    try:
+        val = int(float(cleaned))
+    except ValueError:
+        return fallback
+    return max(0, min(255, val))
+
+
+def _parse_rgb_group(
+    parent: ET.Element, tag_name: str, fallback: tuple[int, int, int]
+) -> tuple[int, int, int]:
+    el = parent.find(f"./{tag_name}")
+    if el is None:
+        return fallback
+    return (
+        _clamp_channel(el.findtext("RED"), fallback[0]),
+        _clamp_channel(el.findtext("GREEN"), fallback[1]),
+        _clamp_channel(el.findtext("BLUE"), fallback[2]),
+    )
 
 
 def extract_xml_chunks(buffer: str) -> tuple[list[str], str]:
@@ -309,7 +348,7 @@ class CCSMuSDOClient:
             return
         login_xml = f"<LOGIN><USERNAME>{self.username}</USERNAME><PASS>{self.pincode}</PASS></LOGIN>"
         responses = await self._send_and_read_unlocked(
-            login_xml, wait_seconds=0.8, tail_seconds=0.1
+            login_xml, wait_seconds=0.8, tail_seconds=0.05, stop_on_result=True
         )
         for raw in responses:
             err = _extract_result_error(raw)
@@ -323,7 +362,8 @@ class CCSMuSDOClient:
         self,
         xml_str: str,
         wait_seconds: float = 0.7,
-        tail_seconds: float = 0.1,
+        tail_seconds: float = 0.06,
+        stop_on_result: bool = False,
     ) -> list[str]:
         if not self._connection_enabled:
             raise CCSMuSDODisconnectedError("Verbinding met ccsMuSDO is uitgeschakeld.")
@@ -361,10 +401,18 @@ class CCSMuSDOClient:
                     self._plain_buf += decrypt_blocks(block_bytes, self.key_24)
 
                 chunks, self._plain_buf = extract_xml_chunks(self._plain_buf)
+                got_complete_result = False
                 for chunk in chunks:
                     _LOGGER.debug("XML chunk:\n%s", _format_xml(chunk))
                     received.append(chunk)
-                    deadline = max(deadline, loop.time() + tail_seconds)
+                    if chunk.lstrip().startswith("<RESULT"):
+                        got_complete_result = True
+
+                if chunks:
+                    if stop_on_result and got_complete_result:
+                        deadline = min(deadline, loop.time() + 0.03)
+                    else:
+                        deadline = min(deadline, loop.time() + tail_seconds)
             except asyncio.TimeoutError:
                 if not received and self._logged_in:
                     await self._close_unlocked()
@@ -383,6 +431,10 @@ class CCSMuSDOClient:
             troubles={
                 k: TroubleInfo(**v.__dict__)
                 for k, v in (previous.troubles.items() if previous else {})
+            },
+            keypads={
+                k: KeypadInfo(**v.__dict__)
+                for k, v in (previous.keypads.items() if previous else {})
             },
             product=(previous.product if previous and previous.product else self.product),
             version=(previous.version if previous and previous.version else self.version),
@@ -405,10 +457,11 @@ class CCSMuSDOClient:
                     '<QUERY type="CONFIG" class="INPUT"/>',
                     '<QUERY type="STATE" class="INPUT"/>',
                     '<QUERY type="TROUBLES"/>',
+                    '<QUERY type="CONFIG" class="KEYPAD"/>',
                 ):
                     messages.extend(
                         await self._send_and_read_unlocked(
-                            xml_cmd, wait_seconds=0.65, tail_seconds=0.08
+                            xml_cmd, wait_seconds=0.65, tail_seconds=0.05, stop_on_result=True
                         )
                     )
 
@@ -432,7 +485,7 @@ class CCSMuSDOClient:
                 await self._ensure_authenticated_unlocked()
                 cmd = f'<SET class="AREA" id="{area_id}"><NEW_STATE>{new_state}</NEW_STATE></SET>'
                 responses = await self._send_and_read_unlocked(
-                    cmd, wait_seconds=0.5, tail_seconds=0.08
+                    cmd, wait_seconds=0.5, tail_seconds=0.05, stop_on_result=True
                 )
 
                 for raw in responses:
@@ -444,7 +497,8 @@ class CCSMuSDOClient:
                 diag_responses = await self._send_and_read_unlocked(
                     '<QUERY type="DIAGNOSTICS" class="AREA"/>',
                     wait_seconds=0.5,
-                    tail_seconds=0.08,
+                    tail_seconds=0.05,
+                    stop_on_result=True,
                 )
 
                 snapshot = self._new_snapshot(previous)
@@ -484,7 +538,7 @@ class CCSMuSDOClient:
                 await self._ensure_authenticated_unlocked()
                 cmd = f'<SET class="INPUT" id="{zone_id}"><BYPASS>{bypass}</BYPASS></SET>'
                 responses = await self._send_and_read_unlocked(
-                    cmd, wait_seconds=0.55, tail_seconds=0.08
+                    cmd, wait_seconds=0.55, tail_seconds=0.05, stop_on_result=True
                 )
                 for raw in responses:
                     err = _extract_result_error(raw)
@@ -495,7 +549,8 @@ class CCSMuSDOClient:
                 state_responses = await self._send_and_read_unlocked(
                     '<QUERY type="STATE" class="INPUT"/>',
                     wait_seconds=0.55,
-                    tail_seconds=0.08,
+                    tail_seconds=0.05,
+                    stop_on_result=True,
                 )
 
                 snapshot = self._new_snapshot(previous)
@@ -505,6 +560,76 @@ class CCSMuSDOClient:
                 zone = snapshot.zones.get(zone_id)
                 if zone is not None:
                     zone.bypass = str(bypass)
+
+                return snapshot
+            except CCSMuSDODisconnectedError:
+                raise
+            except Exception as err:
+                await self._close_unlocked()
+                raise CCSMuSDOError(str(err)) from err
+
+    async def async_set_keypad_colors(
+        self,
+        keypad_id: str,
+        *,
+        blank_delay: int | None = None,
+        color_key_active: tuple[int, int, int] | None = None,
+        color_key_deactive: tuple[int, int, int] | None = None,
+        color_amb_active: tuple[int, int, int] | None = None,
+        color_amb_deactive: tuple[int, int, int] | None = None,
+        previous: PanelSnapshot | None = None,
+    ) -> PanelSnapshot:
+        """Update keypad LED colors and/or blank delay without stale read-back bounce."""
+        async with self._io_lock:
+            if not self._connection_enabled:
+                raise CCSMuSDODisconnectedError("Verbinding met ccsMuSDO is uitgeschakeld.")
+            try:
+                await self._ensure_authenticated_unlocked()
+                snapshot = self._new_snapshot(previous)
+                existing = snapshot.keypads.get(
+                    keypad_id, KeypadInfo(keypad_id=keypad_id, name=f"Keypad {keypad_id}")
+                )
+
+                delay_val = (
+                    existing.blank_delay
+                    if blank_delay is None
+                    else max(0, min(200, int(blank_delay)))
+                )
+                ka = color_key_active or existing.color_key_active
+                kd = color_key_deactive or existing.color_key_deactive
+                aa = color_amb_active or existing.color_amb_active
+                ad = color_amb_deactive or existing.color_amb_deactive
+
+                update_xml = (
+                    "<CONFIG>"
+                    f'<UPDATE class="KEYPAD" id="{keypad_id}">'
+                    f"<BLANK_DELAY>{delay_val}</BLANK_DELAY>"
+                    f"<COLOR_KEY_ACTIVE><RED>{ka[0]}</RED><GREEN>{ka[1]}</GREEN><BLUE>{ka[2]}</BLUE></COLOR_KEY_ACTIVE>"
+                    f"<COLOR_KEY_DEACTIVE><RED>{kd[0]}</RED><GREEN>{kd[1]}</GREEN><BLUE>{kd[2]}</BLUE></COLOR_KEY_DEACTIVE>"
+                    f"<COLOR_AMB_ACTIVE><RED>{aa[0]}</RED><GREEN>{aa[1]}</GREEN><BLUE>{aa[2]}</BLUE></COLOR_AMB_ACTIVE>"
+                    f"<COLOR_AMB_DEACTIVE><RED>{ad[0]}</RED><GREEN>{ad[1]}</GREEN><BLUE>{ad[2]}</BLUE></COLOR_AMB_DEACTIVE>"
+                    "</UPDATE>"
+                    "</CONFIG>"
+                )
+
+                responses = await self._send_and_read_unlocked(
+                    update_xml, wait_seconds=0.6, tail_seconds=0.04, stop_on_result=True
+                )
+                for raw in responses:
+                    err = _extract_result_error(raw)
+                    if err:
+                        raise CCSMuSDOError(err)
+
+                snapshot.keypads[keypad_id] = KeypadInfo(
+                    keypad_id=keypad_id,
+                    name=existing.name,
+                    device_id=existing.device_id,
+                    blank_delay=delay_val,
+                    color_key_active=ka,
+                    color_key_deactive=kd,
+                    color_amb_active=aa,
+                    color_amb_deactive=ad,
+                )
 
                 return snapshot
             except CCSMuSDODisconnectedError:
@@ -621,3 +746,37 @@ class CCSMuSDOClient:
                 zone.areas = area_refs
 
             snapshot.zones[zid] = zone
+
+        for kp_el in root.findall(".//KEYPAD"):
+            kid = (kp_el.attrib.get("id") or "").strip()
+            if not kid:
+                continue
+            keypad = snapshot.keypads.get(kid) or KeypadInfo(
+                keypad_id=kid, name=f"Keypad {kid}"
+            )
+
+            name = " ".join((kp_el.findtext("NAME") or "").split()).strip()
+            if name:
+                keypad.name = name
+
+            dev_id = (kp_el.findtext("DEVICE_ID") or "").strip()
+            if dev_id:
+                keypad.device_id = dev_id
+
+            keypad.blank_delay = _clamp_channel(
+                kp_el.findtext("BLANK_DELAY"), keypad.blank_delay
+            )
+            keypad.color_key_active = _parse_rgb_group(
+                kp_el, "COLOR_KEY_ACTIVE", keypad.color_key_active
+            )
+            keypad.color_key_deactive = _parse_rgb_group(
+                kp_el, "COLOR_KEY_DEACTIVE", keypad.color_key_deactive
+            )
+            keypad.color_amb_active = _parse_rgb_group(
+                kp_el, "COLOR_AMB_ACTIVE", keypad.color_amb_active
+            )
+            keypad.color_amb_deactive = _parse_rgb_group(
+                kp_el, "COLOR_AMB_DEACTIVE", keypad.color_amb_deactive
+            )
+
+            snapshot.keypads[kid] = keypad
