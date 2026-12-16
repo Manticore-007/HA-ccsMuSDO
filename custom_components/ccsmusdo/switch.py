@@ -3,15 +3,12 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
-from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .client import PanelSnapshot, ZoneInfo
-from .const import DOMAIN
 from .coordinator import CCSMuSDOConfigEntry, CCSMuSDODataCoordinator
 
 
@@ -23,16 +20,6 @@ def _is_zone_bypassed(zone: ZoneInfo | None) -> bool:
     if zone.bypass in ("0", "false", "False"):
         return False
     return False
-
-
-def _panel_device_info(entry: CCSMuSDOConfigEntry) -> DeviceInfo:
-    host = entry.data.get(CONF_HOST, entry.entry_id)
-    return DeviceInfo(
-        identifiers={(DOMAIN, entry.entry_id)},
-        name=f"ASB ccsMuSDO ({host})",
-        manufacturer="ASB Security",
-        model="ccsMuSDO CCS7100",
-    )
 
 
 async def async_setup_entry(
@@ -74,7 +61,7 @@ class CCSMuSDOConnectionSwitch(
         super().__init__(coordinator)
         self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_connection_switch"
-        self._attr_device_info = _panel_device_info(entry)
+        self._attr_device_info = coordinator.device_info
 
     @property
     def available(self) -> bool:
@@ -123,7 +110,7 @@ class CCSMuSDOZoneBypassSwitch(
         zone = self._zone
         base_name = zone.name if zone else f"Zone {zone_id}"
         self._attr_name = f"{base_name} bypass"
-        self._attr_device_info = _panel_device_info(entry)
+        self._attr_device_info = coordinator.device_info
 
     @property
     def _zone(self) -> ZoneInfo | None:

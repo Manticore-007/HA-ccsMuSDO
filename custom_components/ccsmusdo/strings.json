@@ -2,13 +2,13 @@
   "config": {
     "step": {
       "user": {
-        "title": "ASB Security ccsMuSDO",
+        "title": "ccsMuSDO",
         "description": "Verbind lokaal met het ccsMuSDO-alarmpaneel.",
         "data": {
           "host": "IP-adres of hostnaam",
           "port": "TCP-poort",
           "pin": "Pincode",
-          "device_key": "Device key"
+          "device_key": "WUI mCCS sleutel"
         }
       }
     },

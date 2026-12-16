@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .client import (
@@ -15,6 +17,7 @@ from .client import (
     PanelSnapshot,
     ZoneInfo,
 )
+from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -103,7 +106,6 @@ def get_open_zones(snapshot: PanelSnapshot | None) -> list[dict[str, Any]]:
             )
         return open_items
 
-    # Fallback wanneer er geen INPUT-zones in de snapshot zitten
     seen_names: set[str] = set()
     fallback_items: list[dict[str, Any]] = []
     for area in snapshot.areas.values():
@@ -270,6 +272,14 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         return self.client.connection_enabled
 
     @property
+    def session_started_at(self) -> datetime | None:
+        if not self.client.connection_enabled or not self.client.is_connected:
+            return None
+        if self.data and self.data.session_started_at:
+            return self.data.session_started_at
+        return self.client.session_started_at
+
+    @property
     def product(self) -> str | None:
         if self.data and self.data.product:
             return self.data.product
@@ -286,6 +296,18 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         if self.data and self.data.udid:
             return self.data.udid
         return self.client.udid
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        host = self.entry.data.get(CONF_HOST, self.entry.entry_id)
+        device_name = self.product or self.entry.title or f"ASB ccsMuSDO ({host})"
+        return DeviceInfo(
+            identifiers={(DOMAIN, self.entry.entry_id)},
+            name=device_name,
+            manufacturer="ASB Security",
+            model=self.product or "ccsMuSDO CCS7100",
+            sw_version=self.version,
+        )
 
     @property
     def system_state(self) -> str:
@@ -368,6 +390,7 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
     async def _async_update_data(self) -> PanelSnapshot:
         if not self.client.connection_enabled:
             if self.data is not None:
+                self.data.session_started_at = None
                 return self.data
             return PanelSnapshot(
                 product=self.client.product,
@@ -379,6 +402,7 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
             return await self.client.async_fetch_snapshot(previous=self.data)
         except CCSMuSDODisconnectedError:
             if self.data is not None:
+                self.data.session_started_at = None
                 return self.data
             return PanelSnapshot(
                 product=self.client.product,
@@ -386,8 +410,12 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
                 udid=self.client.udid,
             )
         except CCSMuSDOError as err:
+            if self.data is not None:
+                self.data.session_started_at = None
             raise UpdateFailed(f"Fout bij ophalen van ASB ccsMuSDO-status: {err}") from err
         except Exception as err:
+            if self.data is not None:
+                self.data.session_started_at = None
             raise UpdateFailed(f"Onverwachte fout bij ASB ccsMuSDO: {err}") from err
 
     async def async_set_connection_enabled(self, enabled: bool) -> None:
@@ -396,6 +424,8 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
             if enabled:
                 await self.async_request_refresh()
             else:
+                if self.data is not None:
+                    self.data.session_started_at = None
                 self.async_update_listeners()
         except CCSMuSDOError as err:
             raise UpdateFailed(str(err)) from err

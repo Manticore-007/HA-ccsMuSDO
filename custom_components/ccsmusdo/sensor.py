@@ -4,18 +4,17 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from homeassistant.components.sensor import (
+    SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import CONF_HOST, EntityCategory
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .client import PanelSnapshot, ZoneInfo
-from .const import DOMAIN
 from .coordinator import CCSMuSDOConfigEntry, CCSMuSDODataCoordinator
 
 
@@ -40,11 +39,11 @@ def _classify_zone_state(state: int | None) -> str | None:
     if state is None:
         return None
 
-    b0 = _has_bit(state, 0)  # dec2bin(..., 1)
-    b1 = _has_bit(state, 1)  # dec2bin(..., 2)
-    b2 = _has_bit(state, 2)  # dec2bin(..., 3)
-    b6 = _has_bit(state, 6)  # dec2bin(..., 7)
-    b7 = _has_bit(state, 7)  # dec2bin(..., 8)
+    b0 = _has_bit(state, 0)
+    b1 = _has_bit(state, 1)
+    b2 = _has_bit(state, 2)
+    b6 = _has_bit(state, 6)
+    b7 = _has_bit(state, 7)
 
     if b7:
         return "bypassed"
@@ -71,16 +70,6 @@ def _icon_for_state(status: str | None) -> str:
     if status == "bypassed":
         return "mdi:shield-off"
     return "mdi:help-circle-outline"
-
-
-def _panel_device_info(entry: CCSMuSDOConfigEntry) -> DeviceInfo:
-    host = entry.data.get(CONF_HOST, entry.entry_id)
-    return DeviceInfo(
-        identifiers={(DOMAIN, entry.entry_id)},
-        name=f"ASB ccsMuSDO ({host})",
-        manufacturer="ASB Security",
-        model="ccsMuSDO CCS7100",
-    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -127,6 +116,14 @@ DIAGNOSTIC_SENSORS: tuple[CCSMuSDOSensorDescription, ...] = (
         attributes_fn=lambda c: {
             "open_zones": c.open_zones_list,
         },
+    ),
+    CCSMuSDOSensorDescription(
+        key="connection_uptime",
+        name="Verbindingstijd",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        device_class=SensorDeviceClass.TIMESTAMP,
+        icon="mdi:timer-outline",
+        value_fn=lambda c: c.session_started_at,
     ),
     CCSMuSDOSensorDescription(
         key="product",
@@ -192,7 +189,7 @@ class CCSMuSDODiagnosticSensor(
         self._entry = entry
         self.entity_description = description
         self._attr_unique_id = f"{entry.entry_id}_{description.key}"
-        self._attr_device_info = _panel_device_info(entry)
+        self._attr_device_info = coordinator.device_info
 
     @property
     def available(self) -> bool:
@@ -201,7 +198,8 @@ class CCSMuSDODiagnosticSensor(
             and self.coordinator.connection_enabled
             and (
                 self.coordinator.data is not None
-                or self.entity_description.key in {"product", "version", "udid"}
+                or self.entity_description.key
+                in {"product", "version", "udid", "connection_uptime"}
             )
         )
 
@@ -236,7 +234,7 @@ class CCSMuSDOZoneSensor(
 
         zone = self._zone
         self._attr_name = zone.name if zone else f"Zone {zone_id}"
-        self._attr_device_info = _panel_device_info(entry)
+        self._attr_device_info = coordinator.device_info
 
     @property
     def _zone(self) -> ZoneInfo | None:
