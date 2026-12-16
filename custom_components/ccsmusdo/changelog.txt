@@ -1,3 +1,6 @@
 0.2.0-alpha (in development)
 ------------------------------------------------------------------------
 Feature: add changelog.txt
+Feature: add correct strings to configure menu
+Feature: add time connected to device
+Feature: 

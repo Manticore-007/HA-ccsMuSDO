@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .client import PanelSnapshot, ZoneInfo
 from .const import DOMAIN
@@ -40,11 +41,11 @@ def _classify_zone_state(state: int | None) -> str | None:
     if state is None:
         return None
 
-    b0 = _has_bit(state, 0)  # dec2bin(..., 1)
-    b1 = _has_bit(state, 1)  # dec2bin(..., 2)
-    b2 = _has_bit(state, 2)  # dec2bin(..., 3)
-    b6 = _has_bit(state, 6)  # dec2bin(..., 7)
-    b7 = _has_bit(state, 7)  # dec2bin(..., 8)
+    b0 = _has_bit(state, 0)
+    b1 = _has_bit(state, 1)
+    b2 = _has_bit(state, 2)
+    b6 = _has_bit(state, 6)
+    b7 = _has_bit(state, 7)
 
     if b7:
         return "bypassed"
@@ -71,6 +72,20 @@ def _icon_for_state(status: str | None) -> str:
     if status == "bypassed":
         return "mdi:shield-off"
     return "mdi:help-circle-outline"
+
+
+def _connection_uptime_hms(coordinator: CCSMuSDODataCoordinator) -> str | None:
+    started_at = coordinator.session_started_at
+    if started_at is None:
+        return None
+    total_seconds = max(0, int((dt_util.utcnow() - started_at).total_seconds()))
+    days, remainder = divmod(total_seconds, 86400)
+    hours, remainder = divmod(remainder, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    time_part = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+    if days > 0:
+        return f"{days}d {time_part}"
+    return time_part
 
 
 def _panel_device_info(entry: CCSMuSDOConfigEntry) -> DeviceInfo:
@@ -127,6 +142,13 @@ DIAGNOSTIC_SENSORS: tuple[CCSMuSDOSensorDescription, ...] = (
         attributes_fn=lambda c: {
             "open_zones": c.open_zones_list,
         },
+    ),
+    CCSMuSDOSensorDescription(
+        key="connection_uptime",
+        name="Verbindingstijd",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:timer-outline",
+        value_fn=_connection_uptime_hms,
     ),
     CCSMuSDOSensorDescription(
         key="product",
@@ -201,7 +223,8 @@ class CCSMuSDODiagnosticSensor(
             and self.coordinator.connection_enabled
             and (
                 self.coordinator.data is not None
-                or self.entity_description.key in {"product", "version", "udid"}
+                or self.entity_description.key
+                in {"product", "version", "udid", "connection_uptime"}
             )
         )
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import hashlib
 import logging
 import re
@@ -10,6 +11,7 @@ from dataclasses import dataclass, field
 
 from Crypto.Cipher import DES3
 from Crypto.Util.Padding import pad, unpad
+from homeassistant.util import dt as dt_util
 
 from .const import BLOCK_SIZE, DEFAULT_PORT, DEFAULT_USERNAME, SALT
 
@@ -60,6 +62,33 @@ class PanelSnapshot:
     product: str | None = None
     version: str | None = None
     udid: str | None = None
+    session_started_at: datetime | None = None
+
+
+def parse_panel_datetime(raw_value: str | None) -> datetime | None:
+    """Parse paneel-<DATETIME> (zonder tijdzone) naar UTC datetime."""
+    if not raw_value:
+        return None
+    cleaned = raw_value.strip()
+    if not cleaned:
+        return None
+
+    parsed = dt_util.parse_datetime(cleaned)
+    if parsed is None:
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+            try:
+                parsed = datetime.strptime(cleaned, fmt)
+                break
+            except ValueError:
+                continue
+
+    if parsed is None:
+        return None
+
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
+
+    return parsed.astimezone(timezone.utc)
 
 
 def derive_3des_key(device_key: str) -> bytes:
@@ -190,6 +219,7 @@ class CCSMuSDOClient:
         self.product: str | None = None
         self.version: str | None = None
         self.udid: str | None = None
+        self.session_started_at: datetime | None = None
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._cipher_buf = bytearray()
@@ -221,12 +251,15 @@ class CCSMuSDOClient:
             product = (root.findtext("PRODUCT") or "").strip()
             version = (root.findtext("VERSION") or "").strip()
             udid = (root.findtext("UDID") or "").strip()
+            started_at = parse_panel_datetime(root.findtext("DATETIME"))
             if product:
                 self.product = product
             if version:
                 self.version = version
             if udid:
                 self.udid = udid
+            if started_at is not None:
+                self.session_started_at = started_at
 
     async def set_connection_enabled(self, enabled: bool) -> None:
         async with self._io_lock:
@@ -248,6 +281,7 @@ class CCSMuSDOClient:
         self._cipher_buf.clear()
         self._plain_buf = ""
         self._logged_in = False
+        self.session_started_at = None
         self._reader, self._writer = await asyncio.wait_for(
             asyncio.open_connection(self.host, self.port),
             timeout=timeout,
@@ -259,6 +293,7 @@ class CCSMuSDOClient:
 
     async def _close_unlocked(self) -> None:
         self._logged_in = False
+        self.session_started_at = None
         if self._writer:
             self._writer.close()
             try:
@@ -279,6 +314,7 @@ class CCSMuSDOClient:
         for raw in responses:
             err = _extract_result_error(raw)
             if err:
+                self.session_started_at = None
                 raise CCSMuSDOError(f"Login mislukt: {err}")
             self._parse_login_metadata(raw)
         self._logged_in = True
@@ -351,6 +387,7 @@ class CCSMuSDOClient:
             product=(previous.product if previous and previous.product else self.product),
             version=(previous.version if previous and previous.version else self.version),
             udid=(previous.udid if previous and previous.udid else self.udid),
+            session_started_at=self.session_started_at,
         )
 
     async def async_fetch_snapshot(self, previous: PanelSnapshot | None = None) -> PanelSnapshot:
@@ -488,12 +525,15 @@ class CCSMuSDOClient:
             product = (root.findtext("PRODUCT") or "").strip()
             version = (root.findtext("VERSION") or "").strip()
             udid = (root.findtext("UDID") or "").strip()
+            started_at = parse_panel_datetime(root.findtext("DATETIME"))
             if product:
                 snapshot.product = product
             if version:
                 snapshot.version = version
             if udid:
                 snapshot.udid = udid
+            if started_at is not None:
+                snapshot.session_started_at = started_at
 
         if root.tag == "RESULT" and root.attrib.get("type") == "TROUBLES":
             updated_troubles: dict[str, TroubleInfo] = {}

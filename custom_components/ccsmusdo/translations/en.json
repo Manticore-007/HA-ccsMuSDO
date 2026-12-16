@@ -1,0 +1,33 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add ccsMuSDO device",
+        "description": "Connect locally to the ccsMuSDO alarm panel.",
+        "data": {
+          "host": "IP address or hostname",
+          "port": "TCP port",
+          "pin": "PIN code",
+          "device_key": "WUI mCCS key"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot connect or log in to the panel.",
+      "unknown": "An unexpected error occurred."
+    },
+    "abort": {
+      "already_configured": "This panel is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "ccsMuSDO options",
+        "data": {
+          "scan_interval": "Poll interval (seconds)"
+        }
+      }
+    }
+  }
+}
