@@ -8,6 +8,8 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_HOST, CONF_PIN, CONF_PORT
 from homeassistant.data_entry_flow import FlowResult
+from homeassistant.helpers.device_registry import format_mac
+from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from .client import CCSMuSDOClient, CCSMuSDOError
 from .const import CONF_DEVICE_KEY, DEFAULT_PORT, DEFAULT_SCAN_INTERVAL, DOMAIN
@@ -21,6 +23,34 @@ class CCSMuSDOConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Config flow voor ASB Security ccsMuSDO."""
 
     VERSION = 1
+
+    def __init__(self) -> None:
+        self._discovered_host: str | None = None
+
+    async def async_step_dhcp(
+        self, discovery_info: DhcpServiceInfo
+    ) -> FlowResult:
+        """Handelt DHCP-detectie af voor een ccsMuSDO-paneel."""
+        formatted_mac = (
+            format_mac(discovery_info.macaddress)
+            if discovery_info.macaddress
+            else None
+        )
+        if formatted_mac:
+            await self.async_set_unique_id(formatted_mac)
+            self._abort_if_unique_id_configured(
+                updates={CONF_HOST: discovery_info.ip}
+            )
+
+        self._discovered_host = discovery_info.ip
+        display_name = (
+            formatted_mac or discovery_info.hostname or discovery_info.ip
+        )
+        self.context["title_placeholders"] = {
+            "name": display_name,
+            "host": discovery_info.ip,
+        }
+        return await self.async_step_user()
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -74,9 +104,11 @@ class CCSMuSDOConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     },
                 )
 
+        default_host = self._discovered_host or vol.UNDEFINED
+
         data_schema = vol.Schema(
             {
-                vol.Required(CONF_HOST): str,
+                vol.Required(CONF_HOST, default=default_host): str,
                 vol.Optional(CONF_PORT, default=DEFAULT_PORT): int,
                 vol.Required(CONF_PIN): str,
                 vol.Required(CONF_DEVICE_KEY): str,
