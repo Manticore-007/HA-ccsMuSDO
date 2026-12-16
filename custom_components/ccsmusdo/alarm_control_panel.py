@@ -24,6 +24,7 @@ NEW_STATE_ARM_STAY = 66
 SYSTEM_STATE_TO_HA_STATE: dict[str, AlarmControlPanelState] = {
     "systemIsInAlarm": AlarmControlPanelState.TRIGGERED,
     "systemIsInEntryDelay": AlarmControlPanelState.PENDING,
+    "systemIsExitDelay": AlarmControlPanelState.ARMING,
     "systemIsInExitDelay": AlarmControlPanelState.ARMING,
     "systemIsAutoArming": AlarmControlPanelState.ARMING,
     "systemIsStayArmed": AlarmControlPanelState.ARMED_HOME,
