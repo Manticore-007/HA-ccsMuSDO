@@ -67,11 +67,26 @@ class KeypadInfo:
 
 
 @dataclass
+class OutputInfo:
+    output_id: str
+    name: str
+    output_type: str | None = None
+    curr_state: int | None = None
+    function: int | None = None
+    time: int | None = None
+    options: int | None = None
+    device_id: str | None = None
+    terminal_nr: str | None = None
+    areas: list[str] = field(default_factory=list)
+
+
+@dataclass
 class PanelSnapshot:
     areas: dict[str, AreaInfo] = field(default_factory=dict)
     zones: dict[str, ZoneInfo] = field(default_factory=dict)
     troubles: dict[str, TroubleInfo] = field(default_factory=dict)
     keypads: dict[str, KeypadInfo] = field(default_factory=dict)
+    outputs: dict[str, OutputInfo] = field(default_factory=dict)
     product: str | None = None
     version: str | None = None
     udid: str | None = None
@@ -436,6 +451,10 @@ class CCSMuSDOClient:
                 k: KeypadInfo(**v.__dict__)
                 for k, v in (previous.keypads.items() if previous else {})
             },
+            outputs={
+                k: OutputInfo(**v.__dict__)
+                for k, v in (previous.outputs.items() if previous else {})
+            },
             product=(previous.product if previous and previous.product else self.product),
             version=(previous.version if previous and previous.version else self.version),
             udid=(previous.udid if previous and previous.udid else self.udid),
@@ -458,6 +477,8 @@ class CCSMuSDOClient:
                     '<QUERY type="STATE" class="INPUT"/>',
                     '<QUERY type="TROUBLES"/>',
                     '<QUERY type="CONFIG" class="KEYPAD"/>',
+                    '<QUERY type="CONFIG" class="OUTPUT"/>',
+                    '<QUERY type="STATE" class="OUTPUT"/>',
                 ):
                     messages.extend(
                         await self._send_and_read_unlocked(
@@ -561,6 +582,41 @@ class CCSMuSDOClient:
                 if zone is not None:
                     zone.bypass = str(bypass)
 
+                return snapshot
+            except CCSMuSDODisconnectedError:
+                raise
+            except Exception as err:
+                await self._close_unlocked()
+                raise CCSMuSDOError(str(err)) from err
+
+    async def async_set_output_state(
+        self,
+        output_id: str,
+        curr_state: int,
+        previous: PanelSnapshot | None = None,
+    ) -> PanelSnapshot:
+        """Schakel een output aan/uit via <SET class="OUTPUT" id="...">."""
+        async with self._io_lock:
+            if not self._connection_enabled:
+                raise CCSMuSDODisconnectedError("Verbinding met ccsMuSDO is uitgeschakeld.")
+            try:
+                await self._ensure_authenticated_unlocked()
+                cmd = f'<SET class="OUTPUT" id="{output_id}"><NEW_STATE>{curr_state}</NEW_STATE></SET>'
+                responses = await self._send_and_read_unlocked(
+                    cmd, wait_seconds=0.6, tail_seconds=0.04, stop_on_result=True
+                )
+                for raw in responses:
+                    err = _extract_result_error(raw)
+                    if err:
+                        raise CCSMuSDOError(err)
+
+                snapshot = self._new_snapshot(previous)
+                existing = snapshot.outputs.get(
+                    output_id, OutputInfo(output_id=output_id, name=f"Output {output_id}")
+                )
+                updated = OutputInfo(**existing.__dict__)
+                updated.curr_state = curr_state
+                snapshot.outputs[output_id] = updated
                 return snapshot
             except CCSMuSDODisconnectedError:
                 raise
@@ -780,3 +836,54 @@ class CCSMuSDOClient:
             )
 
             snapshot.keypads[kid] = keypad
+
+        for out_el in root.findall(".//OUTPUT"):
+            oid = (out_el.attrib.get("id") or "").strip()
+            if not oid:
+                continue
+            out_type = (out_el.attrib.get("type") or "").strip() or None
+            output = snapshot.outputs.get(oid) or OutputInfo(
+                output_id=oid,
+                name=f"Output {oid}",
+                output_type=out_type,
+            )
+            if out_type is not None:
+                output.output_type = out_type
+
+            name = " ".join((out_el.findtext("NAME") or "").split()).strip()
+            if name:
+                output.name = name
+
+            curr_state = (out_el.findtext("CURR_STATE") or "").strip()
+            if curr_state.isdigit():
+                output.curr_state = int(curr_state)
+
+            func_val = (out_el.findtext("FUNCTION") or "").strip()
+            if func_val.isdigit():
+                output.function = int(func_val)
+
+            time_val = (out_el.findtext("TIME") or "").strip()
+            if time_val.isdigit():
+                output.time = int(time_val)
+
+            opt_val = (out_el.findtext("OPTIONS") or "").strip()
+            if opt_val.isdigit():
+                output.options = int(opt_val)
+
+            dev_id = (out_el.findtext("DEVICE_ID") or "").strip()
+            if dev_id:
+                output.device_id = dev_id
+
+            term_nr = (out_el.findtext("TERMINAL_NR") or "").strip()
+            if term_nr:
+                output.terminal_nr = term_nr
+
+            area_refs = [
+                (a.attrib.get("id") or "").strip()
+                for a in out_el.findall("./AREAS/AREA")
+                if (a.attrib.get("id") or "").strip()
+            ]
+            if area_refs:
+                output.areas = area_refs
+
+            snapshot.outputs[oid] = output

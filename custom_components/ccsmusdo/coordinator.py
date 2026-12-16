@@ -16,6 +16,7 @@ from .client import (
     CCSMuSDODisconnectedError,
     CCSMuSDOError,
     KeypadInfo,
+    OutputInfo,
     PanelSnapshot,
     ZoneInfo,
 )
@@ -269,6 +270,7 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         self.client = client
         self.entry = entry
         self._keypad_write_until: float = 0.0
+        self._output_write_until: float = 0.0
 
     @property
     def connection_enabled(self) -> bool:
@@ -404,13 +406,16 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         previous_snapshot = self.data
         try:
             snapshot = await self.client.async_fetch_snapshot(previous=previous_snapshot)
-            if (
-                previous_snapshot is not None
-                and time.monotonic() < self._keypad_write_until
-            ):
+            now = time.monotonic()
+            if previous_snapshot is not None and now < self._keypad_write_until:
                 snapshot.keypads = {
                     k: KeypadInfo(**v.__dict__)
                     for k, v in previous_snapshot.keypads.items()
+                }
+            if previous_snapshot is not None and now < self._output_write_until:
+                snapshot.outputs = {
+                    k: OutputInfo(**v.__dict__)
+                    for k, v in previous_snapshot.outputs.items()
                 }
             return snapshot
         except CCSMuSDODisconnectedError:
@@ -469,6 +474,32 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         except CCSMuSDOError as err:
             raise UpdateFailed(str(err)) from err
 
+        self.async_set_updated_data(snapshot)
+
+    async def async_set_output_state(self, output_id: str, curr_state: int) -> None:
+        """Schakel een output optimistisch aan/uit zonder UI-terugstuitering."""
+        previous_snapshot = self.data
+        self._output_write_until = time.monotonic() + 3.0
+
+        if previous_snapshot is not None:
+            optimistic = self.client._new_snapshot(previous_snapshot)
+            out = optimistic.outputs.get(output_id)
+            if out is not None:
+                out.curr_state = curr_state
+                self.async_set_updated_data(optimistic)
+
+        try:
+            snapshot = await self.client.async_set_output_state(
+                output_id=output_id,
+                curr_state=curr_state,
+                previous=self.data or previous_snapshot,
+            )
+        except CCSMuSDOError as err:
+            if previous_snapshot is not None:
+                self.async_set_updated_data(previous_snapshot)
+            raise UpdateFailed(str(err)) from err
+
+        self._output_write_until = time.monotonic() + 3.0
         self.async_set_updated_data(snapshot)
 
     async def async_set_keypad_rgb(
