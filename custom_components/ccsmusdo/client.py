@@ -57,6 +57,9 @@ class PanelSnapshot:
     areas: dict[str, AreaInfo] = field(default_factory=dict)
     zones: dict[str, ZoneInfo] = field(default_factory=dict)
     troubles: dict[str, TroubleInfo] = field(default_factory=dict)
+    product: str | None = None
+    version: str | None = None
+    udid: str | None = None
 
 
 def derive_3des_key(device_key: str) -> bytes:
@@ -184,6 +187,9 @@ class CCSMuSDOClient:
         self.pincode = pincode
         self.username = username
         self.key_24 = derive_3des_key(device_key)
+        self.product: str | None = None
+        self.version: str | None = None
+        self.udid: str | None = None
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._cipher_buf = bytearray()
@@ -204,6 +210,23 @@ class CCSMuSDOClient:
             and self._writer is not None
             and not self._writer.is_closing()
         )
+
+    def _parse_login_metadata(self, raw_xml: str) -> None:
+        try:
+            root = ET.fromstring(sanitize_xml(raw_xml))
+        except ET.ParseError:
+            return
+
+        if root.tag == "RESULT" and root.attrib.get("type") == "LOGIN":
+            product = (root.findtext("PRODUCT") or "").strip()
+            version = (root.findtext("VERSION") or "").strip()
+            udid = (root.findtext("UDID") or "").strip()
+            if product:
+                self.product = product
+            if version:
+                self.version = version
+            if udid:
+                self.udid = udid
 
     async def set_connection_enabled(self, enabled: bool) -> None:
         async with self._io_lock:
@@ -257,6 +280,7 @@ class CCSMuSDOClient:
             err = _extract_result_error(raw)
             if err:
                 raise CCSMuSDOError(f"Login mislukt: {err}")
+            self._parse_login_metadata(raw)
         self._logged_in = True
 
     async def _send_and_read_unlocked(
@@ -316,20 +340,26 @@ class CCSMuSDOClient:
 
         return received
 
+    def _new_snapshot(self, previous: PanelSnapshot | None) -> PanelSnapshot:
+        return PanelSnapshot(
+            areas={k: AreaInfo(**v.__dict__) for k, v in (previous.areas.items() if previous else {})},
+            zones={k: ZoneInfo(**v.__dict__) for k, v in (previous.zones.items() if previous else {})},
+            troubles={
+                k: TroubleInfo(**v.__dict__)
+                for k, v in (previous.troubles.items() if previous else {})
+            },
+            product=(previous.product if previous and previous.product else self.product),
+            version=(previous.version if previous and previous.version else self.version),
+            udid=(previous.udid if previous and previous.udid else self.udid),
+        )
+
     async def async_fetch_snapshot(self, previous: PanelSnapshot | None = None) -> PanelSnapshot:
         async with self._io_lock:
             if not self._connection_enabled:
                 raise CCSMuSDODisconnectedError("Verbinding met ccsMuSDO is uitgeschakeld.")
             try:
                 await self._ensure_authenticated_unlocked()
-                snapshot = PanelSnapshot(
-                    areas={k: AreaInfo(**v.__dict__) for k, v in (previous.areas.items() if previous else {})},
-                    zones={k: ZoneInfo(**v.__dict__) for k, v in (previous.zones.items() if previous else {})},
-                    troubles={
-                        k: TroubleInfo(**v.__dict__)
-                        for k, v in (previous.troubles.items() if previous else {})
-                    },
-                )
+                snapshot = self._new_snapshot(previous)
 
                 messages = []
                 for xml_cmd in (
@@ -380,14 +410,7 @@ class CCSMuSDOClient:
                     tail_seconds=0.08,
                 )
 
-                snapshot = PanelSnapshot(
-                    areas={k: AreaInfo(**v.__dict__) for k, v in (previous.areas.items() if previous else {})},
-                    zones={k: ZoneInfo(**v.__dict__) for k, v in (previous.zones.items() if previous else {})},
-                    troubles={
-                        k: TroubleInfo(**v.__dict__)
-                        for k, v in (previous.troubles.items() if previous else {})
-                    },
-                )
+                snapshot = self._new_snapshot(previous)
                 for raw in responses + diag_responses:
                     self._apply_xml_to_snapshot(raw, snapshot)
 
@@ -438,14 +461,7 @@ class CCSMuSDOClient:
                     tail_seconds=0.08,
                 )
 
-                snapshot = PanelSnapshot(
-                    areas={k: AreaInfo(**v.__dict__) for k, v in (previous.areas.items() if previous else {})},
-                    zones={k: ZoneInfo(**v.__dict__) for k, v in (previous.zones.items() if previous else {})},
-                    troubles={
-                        k: TroubleInfo(**v.__dict__)
-                        for k, v in (previous.troubles.items() if previous else {})
-                    },
-                )
+                snapshot = self._new_snapshot(previous)
                 for raw in responses + state_responses:
                     self._apply_xml_to_snapshot(raw, snapshot)
 
@@ -467,6 +483,17 @@ class CCSMuSDOClient:
         except ET.ParseError as exc:
             _LOGGER.debug("Kon XML-fragment niet parsen: %s", exc)
             return
+
+        if root.tag == "RESULT" and root.attrib.get("type") == "LOGIN":
+            product = (root.findtext("PRODUCT") or "").strip()
+            version = (root.findtext("VERSION") or "").strip()
+            udid = (root.findtext("UDID") or "").strip()
+            if product:
+                snapshot.product = product
+            if version:
+                snapshot.version = version
+            if udid:
+                snapshot.udid = udid
 
         if root.tag == "RESULT" and root.attrib.get("type") == "TROUBLES":
             updated_troubles: dict[str, TroubleInfo] = {}

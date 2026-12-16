@@ -270,6 +270,24 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         return self.client.connection_enabled
 
     @property
+    def product(self) -> str | None:
+        if self.data and self.data.product:
+            return self.data.product
+        return self.client.product
+
+    @property
+    def version(self) -> str | None:
+        if self.data and self.data.version:
+            return self.data.version
+        return self.client.version
+
+    @property
+    def udid(self) -> str | None:
+        if self.data and self.data.udid:
+            return self.data.udid
+        return self.client.udid
+
+    @property
     def system_state(self) -> str:
         return compute_system_state(self.data)
 
@@ -351,14 +369,22 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         if not self.client.connection_enabled:
             if self.data is not None:
                 return self.data
-            return PanelSnapshot()
+            return PanelSnapshot(
+                product=self.client.product,
+                version=self.client.version,
+                udid=self.client.udid,
+            )
 
         try:
             return await self.client.async_fetch_snapshot(previous=self.data)
         except CCSMuSDODisconnectedError:
             if self.data is not None:
                 return self.data
-            return PanelSnapshot()
+            return PanelSnapshot(
+                product=self.client.product,
+                version=self.client.version,
+                udid=self.client.udid,
+            )
         except CCSMuSDOError as err:
             raise UpdateFailed(f"Fout bij ophalen van ASB ccsMuSDO-status: {err}") from err
         except Exception as err:

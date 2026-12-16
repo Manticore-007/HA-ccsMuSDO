@@ -128,6 +128,27 @@ DIAGNOSTIC_SENSORS: tuple[CCSMuSDOSensorDescription, ...] = (
             "open_zones": c.open_zones_list,
         },
     ),
+    CCSMuSDOSensorDescription(
+        key="product",
+        name="Product",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:chip",
+        value_fn=lambda c: c.product,
+    ),
+    CCSMuSDOSensorDescription(
+        key="version",
+        name="Versie",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:tag-outline",
+        value_fn=lambda c: c.version,
+    ),
+    CCSMuSDOSensorDescription(
+        key="udid",
+        name="UDID",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:identifier",
+        value_fn=lambda c: c.udid,
+    ),
 )
 
 
@@ -178,13 +199,14 @@ class CCSMuSDODiagnosticSensor(
         return bool(
             super().available
             and self.coordinator.connection_enabled
-            and self.coordinator.data is not None
+            and (
+                self.coordinator.data is not None
+                or self.entity_description.key in {"product", "version", "udid"}
+            )
         )
 
     @property
     def native_value(self) -> Any:
-        if not self.coordinator.data:
-            return None
         return self.entity_description.value_fn(self.coordinator)
 
     @property
