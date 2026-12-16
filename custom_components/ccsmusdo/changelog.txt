@@ -3,4 +3,4 @@
 Feature: add changelog.txt
 Feature: add correct strings to configure menu
 Feature: add time connected to device
-Feature: 
+Feature: add scan interval config

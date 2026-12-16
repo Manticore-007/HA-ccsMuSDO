@@ -7,13 +7,10 @@ from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelEntityFeature,
     AlarmControlPanelState,
 )
-from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
 from .coordinator import CCSMuSDOConfigEntry, CCSMuSDODataCoordinator
 
 # NEW_STATE waarden bevestigd uit ArmingScreenComponent.as
@@ -24,7 +21,7 @@ NEW_STATE_ARM_STAY = 66
 SYSTEM_STATE_TO_HA_STATE: dict[str, AlarmControlPanelState] = {
     "systemIsInAlarm": AlarmControlPanelState.TRIGGERED,
     "systemIsInEntryDelay": AlarmControlPanelState.PENDING,
-    "systemIsInExitDelay": AlarmControlPanelState.ARMING,
+    "systemIsExitDelay": AlarmControlPanelState.ARMING,
     "systemIsAutoArming": AlarmControlPanelState.ARMING,
     "systemIsStayArmed": AlarmControlPanelState.ARMED_HOME,
     "systemIsFullyArmed": AlarmControlPanelState.ARMED_AWAY,
@@ -70,13 +67,7 @@ class CCSMuSDOAlarmControlPanel(
         super().__init__(coordinator)
         self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_alarm_control_panel"
-        host = entry.data.get(CONF_HOST, entry.entry_id)
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            name=f"ASB ccsMuSDO ({host})",
-            manufacturer="ASB Security",
-            model="ccsMuSDO CCS7100",
-        )
+        self._attr_device_info = coordinator.device_info
 
     @property
     def available(self) -> bool:

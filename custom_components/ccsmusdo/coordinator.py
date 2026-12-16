@@ -5,7 +5,9 @@ import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .client import (
@@ -15,6 +17,7 @@ from .client import (
     PanelSnapshot,
     ZoneInfo,
 )
+from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -293,6 +296,18 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         if self.data and self.data.udid:
             return self.data.udid
         return self.client.udid
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        host = self.entry.data.get(CONF_HOST, self.entry.entry_id)
+        device_name = self.product or self.entry.title or f"ASB ccsMuSDO ({host})"
+        return DeviceInfo(
+            identifiers={(DOMAIN, self.entry.entry_id)},
+            name=device_name,
+            manufacturer="ASB Security",
+            model=self.product or "ccsMuSDO CCS7100",
+            sw_version=self.version,
+        )
 
     @property
     def system_state(self) -> str:
