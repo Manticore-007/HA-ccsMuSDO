@@ -13,6 +13,7 @@ from .client import (
     CCSMuSDODisconnectedError,
     CCSMuSDOError,
     PanelSnapshot,
+    ZoneInfo,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,6 +47,78 @@ TROUBLE_CODE_LABELS: dict[int, str] = {
 def _has_bits(value: int, required: int = 0, excluded: int = 0) -> bool:
     """Return True if all required bits are set and all excluded bits are clear."""
     return (value & required) == required and (value & excluded) == 0
+
+
+def _has_bit(value: int, bit: int) -> bool:
+    """Controleert of 0-based bit-index aanstaat."""
+    return bool(value & (1 << bit))
+
+
+def is_zone_open(zone: ZoneInfo) -> bool:
+    """Bepaalt op basis van CURR_STATE of een zone open staat."""
+    state = zone.curr_state
+    if state is None:
+        return False
+
+    b0 = _has_bit(state, 0)
+    b1 = _has_bit(state, 1)
+    b2 = _has_bit(state, 2)
+    b6 = _has_bit(state, 6)
+    b7 = _has_bit(state, 7)
+
+    if b7 or zone.bypass in ("1", "true", "True"):
+        return False
+    if (b0 and b1 and not b2) or (not b0 and b1 and b2 and b6):
+        return False
+    if not b0 and b1 and not b2:
+        return False
+    return bool((b0 and b1 and b2) or (not b0 and not b1 and b2))
+
+
+def get_open_zones(snapshot: PanelSnapshot | None) -> list[dict[str, Any]]:
+    """Geeft een lijst van actueel open zones terug zonder dubbele tellingen."""
+    if not snapshot:
+        return []
+
+    if snapshot.zones:
+        open_items: list[dict[str, Any]] = []
+        sorted_zones = sorted(
+            snapshot.zones.values(),
+            key=lambda z: int(z.zone_id) if z.zone_id.isdigit() else 999999,
+        )
+        for zone in sorted_zones:
+            if not is_zone_open(zone):
+                continue
+            area_ids = zone.areas or []
+            primary_area_id = area_ids[0] if area_ids else None
+            primary_area = snapshot.areas.get(primary_area_id) if primary_area_id else None
+            open_items.append(
+                {
+                    "id": zone.zone_id,
+                    "name": zone.name,
+                    "area_id": primary_area_id,
+                    "area_name": primary_area.name if primary_area else None,
+                    "areas": area_ids,
+                }
+            )
+        return open_items
+
+    # Fallback wanneer er geen INPUT-zones in de snapshot zitten
+    seen_names: set[str] = set()
+    fallback_items: list[dict[str, Any]] = []
+    for area in snapshot.areas.values():
+        for oz_name in area.open_zones:
+            if oz_name in seen_names:
+                continue
+            seen_names.add(oz_name)
+            fallback_items.append(
+                {
+                    "name": oz_name,
+                    "area_id": area.area_id,
+                    "area_name": area.name,
+                }
+            )
+    return fallback_items
 
 
 def area_is_in_alarm(state: int | None) -> bool:
@@ -135,7 +208,7 @@ def compute_system_state(snapshot: PanelSnapshot | None) -> str:
     any_armed = any(area_is_any_armed(s) for s in states)
     any_ready_bit = any(area_has_ready_or_not_ready_bit(s) for s in states)
 
-    open_zones_count = sum(len(area.open_zones) for area in snapshot.areas.values())
+    open_zones_count = len(get_open_zones(snapshot))
     has_open_zones = open_zones_count > 0
     has_troubles = bool(snapshot.troubles) or any(
         bool(area.troubles) for area in snapshot.areas.values()
@@ -202,19 +275,7 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
 
     @property
     def open_zones_list(self) -> list[dict[str, Any]]:
-        if not self.data:
-            return []
-        result: list[dict[str, Any]] = []
-        for area in self.data.areas.values():
-            for oz_name in area.open_zones:
-                result.append(
-                    {
-                        "name": oz_name,
-                        "area_id": area.area_id,
-                        "area_name": area.name,
-                    }
-                )
-        return result
+        return get_open_zones(self.data)
 
     @property
     def troubles_list(self) -> list[dict[str, Any]]:
@@ -254,6 +315,7 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
     def areas_summary_list(self) -> list[dict[str, Any]]:
         if not self.data:
             return []
+        all_open = get_open_zones(self.data)
         return [
             {
                 "id": area.area_id,
@@ -264,7 +326,11 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
                 "exit_delay": area_is_exit_delay(area.curr_state),
                 "away_armed": area_is_away_armed(area.curr_state),
                 "stay_armed": area_is_stay_armed(area.curr_state),
-                "open_zones_count": len(area.open_zones),
+                "open_zones_count": sum(
+                    1
+                    for oz in all_open
+                    if area.area_id in (oz.get("areas") or ([oz["area_id"]] if oz.get("area_id") else []))
+                ),
                 "troubles_count": len(area.troubles),
             }
             for area in self.data.areas.values()

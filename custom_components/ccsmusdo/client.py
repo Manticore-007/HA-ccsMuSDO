@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import logging
 import re
+import xml.dom.minidom
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 
@@ -85,6 +86,17 @@ def sanitize_xml(raw_xml: str) -> str:
         "&amp;",
         raw_xml,
     )
+
+
+def _format_xml(raw_xml: str) -> str:
+    try:
+        parsed = xml.dom.minidom.parseString(sanitize_xml(raw_xml))
+        lines = parsed.toprettyxml(indent="  ").splitlines()
+        if lines and lines[0].startswith("<?xml"):
+            lines = lines[1:]
+        return "\n".join(line for line in lines if line.strip())
+    except Exception:
+        return raw_xml
 
 
 def extract_xml_chunks(buffer: str) -> tuple[list[str], str]:
@@ -290,6 +302,7 @@ class CCSMuSDOClient:
 
                 chunks, self._plain_buf = extract_xml_chunks(self._plain_buf)
                 for chunk in chunks:
+                    _LOGGER.debug("XML chunk:\n%s", _format_xml(chunk))
                     received.append(chunk)
                     deadline = max(deadline, loop.time() + tail_seconds)
             except asyncio.TimeoutError:
