@@ -18,6 +18,28 @@ from .const import BLOCK_SIZE, DEFAULT_PORT, DEFAULT_USERNAME, SALT
 
 _LOGGER = logging.getLogger(__name__)
 
+# Bekende eventcodes uit LogentryModel.as
+LOG_EVENT_ZONE_ALARM = 5
+LOG_EVENT_RESTORE_ZONE_ALARM = 6
+LOG_EVENT_ZONE_TROUBLE = 7
+LOG_EVENT_RESTORE_ZONE_TROUBLE = 8
+LOG_EVENT_ZONE_TAMPER = 9
+LOG_EVENT_RESTORE_ZONE_TAMPER = 10
+LOG_EVENT_DISARMING = 13
+LOG_EVENT_ARMING = 14
+LOG_EVENT_TROUBLE = 24
+LOG_EVENT_TROUBLE_RESTORE = 25
+LOG_EVENT_BATT_LOW = 70
+LOG_EVENT_BATT_RESTORE = 71
+LOG_EVENT_ANTIMASK = 78
+LOG_EVENT_ALARM_AND_ANTIMASK = 79
+
+# Subcodes (ACTOR_NR) voor TROUBLE (24) en TROUBLE_RESTORE (25)
+TROUBLE_LOSS_OF_MAIN_POWER = 1
+TROUBLE_CONNECTION_LOST_WITH = 7
+TROUBLE_FAILURE_TO_COMMUNICATE_WITH_ARC = 15
+TROUBLE_LAN_LINK_DOWN = 25
+
 
 class CCSMuSDOError(Exception):
     """Basisfout voor communicatie met het ccsMuSDO-paneel."""
@@ -96,12 +118,25 @@ class OutputInfo:
 
 
 @dataclass
+class LogEntryInfo:
+    entry_id: int
+    local_datetime: str
+    event: int
+    actor_nr: int
+    victim_nr: int
+    text: str
+    severity: str
+    description: str
+
+
+@dataclass
 class PanelSnapshot:
     areas: dict[str, AreaInfo] = field(default_factory=dict)
     zones: dict[str, ZoneInfo] = field(default_factory=dict)
     troubles: dict[str, TroubleInfo] = field(default_factory=dict)
     keypads: dict[str, KeypadInfo] = field(default_factory=dict)
     outputs: dict[str, OutputInfo] = field(default_factory=dict)
+    log_entries: list[LogEntryInfo] = field(default_factory=list)
     product: str | None = None
     version: str | None = None
     udid: str | None = None
@@ -279,6 +314,68 @@ def _extract_result_error(raw_xml: str) -> str | None:
             err_code = 0
         if err_code < 0:
             return err_msg or f"Paneel weigerde opdracht (errorcode={err_code})"
+
+    return None
+
+
+def _format_logentry(
+    event: int,
+    actor_nr: int,
+    victim_nr: int,
+    text: str,
+    areas: dict[str, AreaInfo],
+) -> tuple[str, str] | None:
+    """Vertaalt alleen de bekende events uit LogentryModel.as naar (severity, omschrijving)."""
+    area_obj = areas.get(str(victim_nr))
+    area_name = area_obj.name if area_obj else f"Blok {victim_nr}"
+    user_label = "App-gebruiker" if text == "XML GEBR." else text
+
+    if event == LOG_EVENT_ZONE_ALARM:
+        return "RED", f"Alarm van ingang {text} in {area_name}"
+    if event == LOG_EVENT_RESTORE_ZONE_ALARM:
+        return "GREEN", f"Alarm herstel van ingang {text} in {area_name}"
+    if event == LOG_EVENT_ZONE_TROUBLE:
+        return "YELLOW", f"Storing voor ingang {text} in {area_name}"
+    if event == LOG_EVENT_RESTORE_ZONE_TROUBLE:
+        return "GREEN", f"Storing herstel voor ingang {text} in {area_name}"
+    if event == LOG_EVENT_ZONE_TAMPER:
+        return "RED", f"Sabotage-alarm voor {text}"
+    if event == LOG_EVENT_RESTORE_ZONE_TAMPER:
+        return "GREEN", f"Sabotage-alarm herstel voor {text}"
+    if event == LOG_EVENT_DISARMING:
+        return "GREEN", f"{area_name} uitgeschakeld door {user_label}"
+    if event == LOG_EVENT_ARMING:
+        return "GREEN", f"{area_name} ingeschakeld door {user_label}"
+    if event == LOG_EVENT_BATT_LOW:
+        return "YELLOW", f"Batterij laag van ingang {text}"
+    if event == LOG_EVENT_BATT_RESTORE:
+        return "YELLOW", f"Batterij hersteld van ingang {text}"
+    if event == LOG_EVENT_ANTIMASK:
+        return "YELLOW", f"Antimask gemeld door ingang {text} in {area_name}"
+    if event == LOG_EVENT_ALARM_AND_ANTIMASK:
+        return "RED", f"Antimask en alarm gemeld door ingang {text} in {area_name}"
+
+    if event == LOG_EVENT_TROUBLE:
+        if actor_nr == TROUBLE_LOSS_OF_MAIN_POWER:
+            return "YELLOW", "Netspanning uitgevallen"
+        if actor_nr == TROUBLE_CONNECTION_LOST_WITH:
+            return "YELLOW", f"Verbinding verbroken met {text}"
+        if actor_nr == TROUBLE_FAILURE_TO_COMMUNICATE_WITH_ARC:
+            return "YELLOW", f"Communicatiefout met meldkamer {victim_nr}"
+        if actor_nr == TROUBLE_LAN_LINK_DOWN:
+            return "YELLOW", "LAN-verbinding verbroken"
+        return None
+
+    if event == LOG_EVENT_TROUBLE_RESTORE:
+        if actor_nr == TROUBLE_LOSS_OF_MAIN_POWER:
+            return "YELLOW", "Netspanning hersteld"
+        if actor_nr == TROUBLE_CONNECTION_LOST_WITH:
+            return "YELLOW", f"Verbinding hersteld met {text}"
+        if actor_nr == TROUBLE_FAILURE_TO_COMMUNICATE_WITH_ARC:
+            return "YELLOW", f"Communicatie met meldkamer {victim_nr} hersteld"
+        if actor_nr == TROUBLE_LAN_LINK_DOWN:
+            return "YELLOW", "LAN-verbinding hersteld"
+        return None
 
     return None
 
@@ -485,6 +582,7 @@ class CCSMuSDOClient:
                 k: OutputInfo(**{**v.__dict__, "output_triggers": list(v.output_triggers)})
                 for k, v in (previous.outputs.items() if previous else {})
             },
+            log_entries=list(previous.log_entries) if previous else [],
             product=(previous.product if previous and previous.product else self.product),
             version=(previous.version if previous and previous.version else self.version),
             udid=(previous.udid if previous and previous.udid else self.udid),
@@ -508,6 +606,7 @@ class CCSMuSDOClient:
                     '<QUERY type="TROUBLES"/>',
                     '<QUERY type="CONFIG" class="KEYPAD"/>',
                     '<QUERY type="CONFIG" class="OUTPUT"/>',
+                    '<QUERY type="LOGENTRY" id="0" from="0" count="10"/>',
                 ):
                     messages.extend(
                         await self._send_and_read_unlocked(
@@ -818,6 +917,47 @@ class CCSMuSDOClient:
                     source_code=scode,
                 )
             snapshot.troubles = updated_troubles
+
+        if root.tag == "RESULT" and root.attrib.get("type") == "LOGENTRY":
+            entries: list[LogEntryInfo] = []
+            for le_el in root.findall(".//LOGENTRY"):
+                eid = _parse_int(le_el.attrib.get("id"), 0)
+                event = _parse_int(le_el.findtext("EVENT"), -1)
+                actor_nr = _parse_int(le_el.findtext("ACTOR_NR"), 0)
+                victim_nr = _parse_int(le_el.findtext("VICTIM_NR"), 0)
+                text = (le_el.findtext("TEXT") or "").strip()
+                local_dt = (
+                    le_el.findtext("LOCAL_DATETIME")
+                    or le_el.findtext("DATETIME")
+                    or ""
+                ).strip()
+
+                formatted = _format_logentry(
+                    event=event,
+                    actor_nr=actor_nr,
+                    victim_nr=victim_nr,
+                    text=text,
+                    areas=snapshot.areas,
+                )
+                if formatted is None:
+                    continue
+
+                severity, description = formatted
+                entries.append(
+                    LogEntryInfo(
+                        entry_id=eid,
+                        local_datetime=local_dt,
+                        event=event,
+                        actor_nr=actor_nr,
+                        victim_nr=victim_nr,
+                        text=text,
+                        severity=severity,
+                        description=description,
+                    )
+                )
+
+            entries.reverse()
+            snapshot.log_entries = entries
 
         for area_el in root.findall(".//AREA"):
             aid = (area_el.attrib.get("id") or "").strip()

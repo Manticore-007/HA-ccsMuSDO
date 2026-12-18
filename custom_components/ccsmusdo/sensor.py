@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .client import PanelSnapshot, ZoneInfo
+from .client import LogEntryInfo, PanelSnapshot, ZoneInfo
 from .coordinator import (
     CCSMuSDOConfigEntry,
     CCSMuSDODataCoordinator,
@@ -129,6 +129,7 @@ async def async_setup_entry(
         CCSMuSDODiagnosticSensor(coordinator, entry, description)
         for description in DIAGNOSTIC_SENSORS
     ]
+    entities.append(CCSMuSDOLatestLogSensor(coordinator, entry))
 
     snapshot: PanelSnapshot | None = coordinator.data
     if snapshot:
@@ -182,6 +183,81 @@ class CCSMuSDODiagnosticSensor(
         if not self.coordinator.data or not self.entity_description.attributes_fn:
             return {}
         return self.entity_description.attributes_fn(self.coordinator)
+
+
+class CCSMuSDOLatestLogSensor(
+    CoordinatorEntity[CCSMuSDODataCoordinator], SensorEntity
+):
+    """Laatste bekende gebeurtenis uit de ccsMuSDO-historie."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Laatste logbericht"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self,
+        coordinator: CCSMuSDODataCoordinator,
+        entry: CCSMuSDOConfigEntry,
+    ) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_latest_log"
+        self._attr_device_info = coordinator.device_info
+
+    @property
+    def available(self) -> bool:
+        return bool(
+            super().available
+            and self.coordinator.connection_enabled
+            and self.coordinator.data is not None
+        )
+
+    @property
+    def _entries(self) -> list[LogEntryInfo]:
+        if not self.coordinator.data:
+            return []
+        return self.coordinator.data.log_entries
+
+    @property
+    def native_value(self) -> str | None:
+        entries = self._entries
+        if not entries:
+            return None
+        return entries[0].description
+
+    @property
+    def icon(self) -> str:
+        entries = self._entries
+        if not entries:
+            return "mdi:history"
+        severity = entries[0].severity
+        if severity == "RED":
+            return "mdi:alarm-light"
+        if severity == "YELLOW":
+            return "mdi:alert"
+        return "mdi:shield-check"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        entries = self._entries
+        if not entries:
+            return {"history": []}
+        latest = entries[0]
+        return {
+            "id": latest.entry_id,
+            "datetime": latest.local_datetime,
+            "severity": latest.severity,
+            "event": latest.event,
+            "history": [
+                {
+                    "id": item.entry_id,
+                    "datetime": item.local_datetime,
+                    "severity": item.severity,
+                    "event": item.event,
+                    "description": item.description,
+                }
+                for item in entries[:10]
+            ],
+        }
 
 
 class CCSMuSDOZoneSensor(
