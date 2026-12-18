@@ -1,6 +1,7 @@
 # ccsMuSDO for Home Assistant
 
-<img width="1280" height="640" alt="preview" src="https://github.com/user-attachments/assets/8c783ee3-6375-40af-ba3e-524f5d7d722e" />
+![preview](https://github.com/user-attachments/assets/8c783ee3-6375-40af-ba3e-524f5d7d722e)
+
 
 A Home Assistant integration for ccsMuSDO — the burglary alarm system series by ASB Security. The integration auto-discovers your ccsMuSDO devices and exposes them as full Home Assistant devices with entities and services.
 
