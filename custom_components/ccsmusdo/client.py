@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import logging
 import re
 import xml.dom.minidom
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
+from xml.sax.saxutils import escape as xml_escape
 
 from Crypto.Cipher import DES3
 from Crypto.Util.Padding import pad, unpad
@@ -16,6 +17,28 @@ from homeassistant.util import dt as dt_util
 from .const import BLOCK_SIZE, DEFAULT_PORT, DEFAULT_USERNAME, SALT
 
 _LOGGER = logging.getLogger(__name__)
+
+# Bekende eventcodes uit LogentryModel.as
+LOG_EVENT_ZONE_ALARM = 5
+LOG_EVENT_RESTORE_ZONE_ALARM = 6
+LOG_EVENT_ZONE_TROUBLE = 7
+LOG_EVENT_RESTORE_ZONE_TROUBLE = 8
+LOG_EVENT_ZONE_TAMPER = 9
+LOG_EVENT_RESTORE_ZONE_TAMPER = 10
+LOG_EVENT_DISARMING = 13
+LOG_EVENT_ARMING = 14
+LOG_EVENT_TROUBLE = 24
+LOG_EVENT_TROUBLE_RESTORE = 25
+LOG_EVENT_BATT_LOW = 70
+LOG_EVENT_BATT_RESTORE = 71
+LOG_EVENT_ANTIMASK = 78
+LOG_EVENT_ALARM_AND_ANTIMASK = 79
+
+# Subcodes (ACTOR_NR) voor TROUBLE (24) en TROUBLE_RESTORE (25)
+TROUBLE_LOSS_OF_MAIN_POWER = 1
+TROUBLE_CONNECTION_LOST_WITH = 7
+TROUBLE_FAILURE_TO_COMMUNICATE_WITH_ARC = 15
+TROUBLE_LAN_LINK_DOWN = 25
 
 
 class CCSMuSDOError(Exception):
@@ -55,10 +78,65 @@ class ZoneInfo:
 
 
 @dataclass
+class KeypadInfo:
+    keypad_id: str
+    name: str
+    device_id: str | None = None
+    blank_delay: int = 0
+    color_key_active: tuple[int, int, int] = (255, 255, 255)
+    color_key_deactive: tuple[int, int, int] = (0, 0, 0)
+    color_amb_active: tuple[int, int, int] = (255, 255, 255)
+    color_amb_deactive: tuple[int, int, int] = (0, 0, 0)
+
+
+@dataclass
+class OutputInfo:
+    output_id: str
+    name: str
+    output_type: int = 0
+    curr_state: int = 0
+    output_function: int = 0
+    time: int = 0
+    options: int = 0
+    output_triggers: list[str] = field(default_factory=list)
+    x10_output_type: int = 0
+    x10_dim_value: int = 0
+    x10_house_code: int = 0
+    x10_device_code: int = 0
+
+    @property
+    def allow_manual(self) -> bool:
+        return bool(self.options & (1 << 4))
+
+    @property
+    def is_x10(self) -> bool:
+        return self.output_type == 1
+
+    @property
+    def is_dimmer(self) -> bool:
+        return self.is_x10 and self.x10_output_type == 2
+
+
+@dataclass
+class LogEntryInfo:
+    entry_id: int
+    local_datetime: str
+    event: int
+    actor_nr: int
+    victim_nr: int
+    text: str
+    severity: str
+    description: str
+
+
+@dataclass
 class PanelSnapshot:
     areas: dict[str, AreaInfo] = field(default_factory=dict)
     zones: dict[str, ZoneInfo] = field(default_factory=dict)
     troubles: dict[str, TroubleInfo] = field(default_factory=dict)
+    keypads: dict[str, KeypadInfo] = field(default_factory=dict)
+    outputs: dict[str, OutputInfo] = field(default_factory=dict)
+    log_entries: list[LogEntryInfo] = field(default_factory=list)
     product: str | None = None
     version: str | None = None
     udid: str | None = None
@@ -131,6 +209,44 @@ def _format_xml(raw_xml: str) -> str:
         return raw_xml
 
 
+def _clamp_channel(raw_val: str | None, fallback: int) -> int:
+    if raw_val is None:
+        return fallback
+    cleaned = raw_val.strip()
+    if not cleaned:
+        return fallback
+    try:
+        val = int(float(cleaned))
+    except ValueError:
+        return fallback
+    return max(0, min(255, val))
+
+
+def _parse_int(raw_val: str | None, fallback: int = 0) -> int:
+    if raw_val is None:
+        return fallback
+    cleaned = raw_val.strip()
+    if not cleaned:
+        return fallback
+    try:
+        return int(cleaned)
+    except ValueError:
+        return fallback
+
+
+def _parse_rgb_group(
+    parent: ET.Element, tag_name: str, fallback: tuple[int, int, int]
+) -> tuple[int, int, int]:
+    el = parent.find(f"./{tag_name}")
+    if el is None:
+        return fallback
+    return (
+        _clamp_channel(el.findtext("RED"), fallback[0]),
+        _clamp_channel(el.findtext("GREEN"), fallback[1]),
+        _clamp_channel(el.findtext("BLUE"), fallback[2]),
+    )
+
+
 def extract_xml_chunks(buffer: str) -> tuple[list[str], str]:
     chunks: list[str] = []
     remaining = buffer
@@ -198,6 +314,68 @@ def _extract_result_error(raw_xml: str) -> str | None:
             err_code = 0
         if err_code < 0:
             return err_msg or f"Paneel weigerde opdracht (errorcode={err_code})"
+
+    return None
+
+
+def _format_logentry(
+    event: int,
+    actor_nr: int,
+    victim_nr: int,
+    text: str,
+    areas: dict[str, AreaInfo],
+) -> tuple[str, str] | None:
+    """Vertaalt alleen de bekende events uit LogentryModel.as naar (severity, omschrijving)."""
+    area_obj = areas.get(str(victim_nr))
+    area_name = area_obj.name if area_obj else f"Blok {victim_nr}"
+    user_label = "App-gebruiker" if text == "XML GEBR." else text
+
+    if event == LOG_EVENT_ZONE_ALARM:
+        return "RED", f"Alarm van ingang {text} in {area_name}"
+    if event == LOG_EVENT_RESTORE_ZONE_ALARM:
+        return "GREEN", f"Alarm herstel van ingang {text} in {area_name}"
+    if event == LOG_EVENT_ZONE_TROUBLE:
+        return "YELLOW", f"Storing voor ingang {text} in {area_name}"
+    if event == LOG_EVENT_RESTORE_ZONE_TROUBLE:
+        return "GREEN", f"Storing herstel voor ingang {text} in {area_name}"
+    if event == LOG_EVENT_ZONE_TAMPER:
+        return "RED", f"Sabotage-alarm voor {text}"
+    if event == LOG_EVENT_RESTORE_ZONE_TAMPER:
+        return "GREEN", f"Sabotage-alarm herstel voor {text}"
+    if event == LOG_EVENT_DISARMING:
+        return "GREEN", f"{area_name} uitgeschakeld door {user_label}"
+    if event == LOG_EVENT_ARMING:
+        return "GREEN", f"{area_name} ingeschakeld door {user_label}"
+    if event == LOG_EVENT_BATT_LOW:
+        return "YELLOW", f"Batterij laag van ingang {text}"
+    if event == LOG_EVENT_BATT_RESTORE:
+        return "YELLOW", f"Batterij hersteld van ingang {text}"
+    if event == LOG_EVENT_ANTIMASK:
+        return "YELLOW", f"Antimask gemeld door ingang {text} in {area_name}"
+    if event == LOG_EVENT_ALARM_AND_ANTIMASK:
+        return "RED", f"Antimask en alarm gemeld door ingang {text} in {area_name}"
+
+    if event == LOG_EVENT_TROUBLE:
+        if actor_nr == TROUBLE_LOSS_OF_MAIN_POWER:
+            return "YELLOW", "Netspanning uitgevallen"
+        if actor_nr == TROUBLE_CONNECTION_LOST_WITH:
+            return "YELLOW", f"Verbinding verbroken met {text}"
+        if actor_nr == TROUBLE_FAILURE_TO_COMMUNICATE_WITH_ARC:
+            return "YELLOW", f"Communicatiefout met meldkamer {victim_nr}"
+        if actor_nr == TROUBLE_LAN_LINK_DOWN:
+            return "YELLOW", "LAN-verbinding verbroken"
+        return None
+
+    if event == LOG_EVENT_TROUBLE_RESTORE:
+        if actor_nr == TROUBLE_LOSS_OF_MAIN_POWER:
+            return "YELLOW", "Netspanning hersteld"
+        if actor_nr == TROUBLE_CONNECTION_LOST_WITH:
+            return "YELLOW", f"Verbinding hersteld met {text}"
+        if actor_nr == TROUBLE_FAILURE_TO_COMMUNICATE_WITH_ARC:
+            return "YELLOW", f"Communicatie met meldkamer {victim_nr} hersteld"
+        if actor_nr == TROUBLE_LAN_LINK_DOWN:
+            return "YELLOW", "LAN-verbinding hersteld"
+        return None
 
     return None
 
@@ -307,9 +485,12 @@ class CCSMuSDOClient:
         await self._connect_unlocked()
         if self._logged_in:
             return
-        login_xml = f"<LOGIN><USERNAME>{self.username}</USERNAME><PASS>{self.pincode}</PASS></LOGIN>"
+        login_xml = (
+            f"<LOGIN><USERNAME>{xml_escape(self.username)}</USERNAME>"
+            f"<PASS>{xml_escape(self.pincode)}</PASS></LOGIN>"
+        )
         responses = await self._send_and_read_unlocked(
-            login_xml, wait_seconds=0.8, tail_seconds=0.1
+            login_xml, wait_seconds=0.8, tail_seconds=0.05, stop_on_result=True
         )
         for raw in responses:
             err = _extract_result_error(raw)
@@ -323,7 +504,8 @@ class CCSMuSDOClient:
         self,
         xml_str: str,
         wait_seconds: float = 0.7,
-        tail_seconds: float = 0.1,
+        tail_seconds: float = 0.06,
+        stop_on_result: bool = False,
     ) -> list[str]:
         if not self._connection_enabled:
             raise CCSMuSDODisconnectedError("Verbinding met ccsMuSDO is uitgeschakeld.")
@@ -361,10 +543,18 @@ class CCSMuSDOClient:
                     self._plain_buf += decrypt_blocks(block_bytes, self.key_24)
 
                 chunks, self._plain_buf = extract_xml_chunks(self._plain_buf)
+                got_complete_result = False
                 for chunk in chunks:
                     _LOGGER.debug("XML chunk:\n%s", _format_xml(chunk))
                     received.append(chunk)
-                    deadline = max(deadline, loop.time() + tail_seconds)
+                    if chunk.lstrip().startswith("<RESULT"):
+                        got_complete_result = True
+
+                if chunks:
+                    if stop_on_result and got_complete_result:
+                        deadline = min(deadline, loop.time() + 0.03)
+                    else:
+                        deadline = min(deadline, loop.time() + tail_seconds)
             except asyncio.TimeoutError:
                 if not received and self._logged_in:
                     await self._close_unlocked()
@@ -384,6 +574,15 @@ class CCSMuSDOClient:
                 k: TroubleInfo(**v.__dict__)
                 for k, v in (previous.troubles.items() if previous else {})
             },
+            keypads={
+                k: KeypadInfo(**v.__dict__)
+                for k, v in (previous.keypads.items() if previous else {})
+            },
+            outputs={
+                k: OutputInfo(**{**v.__dict__, "output_triggers": list(v.output_triggers)})
+                for k, v in (previous.outputs.items() if previous else {})
+            },
+            log_entries=list(previous.log_entries) if previous else [],
             product=(previous.product if previous and previous.product else self.product),
             version=(previous.version if previous and previous.version else self.version),
             udid=(previous.udid if previous and previous.udid else self.udid),
@@ -405,10 +604,13 @@ class CCSMuSDOClient:
                     '<QUERY type="CONFIG" class="INPUT"/>',
                     '<QUERY type="STATE" class="INPUT"/>',
                     '<QUERY type="TROUBLES"/>',
+                    '<QUERY type="CONFIG" class="KEYPAD"/>',
+                    '<QUERY type="CONFIG" class="OUTPUT"/>',
+                    '<QUERY type="LOGENTRY" id="0" from="0" count="10"/>',
                 ):
                     messages.extend(
                         await self._send_and_read_unlocked(
-                            xml_cmd, wait_seconds=0.65, tail_seconds=0.08
+                            xml_cmd, wait_seconds=0.65, tail_seconds=0.05, stop_on_result=True
                         )
                     )
 
@@ -432,7 +634,7 @@ class CCSMuSDOClient:
                 await self._ensure_authenticated_unlocked()
                 cmd = f'<SET class="AREA" id="{area_id}"><NEW_STATE>{new_state}</NEW_STATE></SET>'
                 responses = await self._send_and_read_unlocked(
-                    cmd, wait_seconds=0.5, tail_seconds=0.08
+                    cmd, wait_seconds=0.5, tail_seconds=0.05, stop_on_result=True
                 )
 
                 for raw in responses:
@@ -444,7 +646,8 @@ class CCSMuSDOClient:
                 diag_responses = await self._send_and_read_unlocked(
                     '<QUERY type="DIAGNOSTICS" class="AREA"/>',
                     wait_seconds=0.5,
-                    tail_seconds=0.08,
+                    tail_seconds=0.05,
+                    stop_on_result=True,
                 )
 
                 snapshot = self._new_snapshot(previous)
@@ -484,7 +687,7 @@ class CCSMuSDOClient:
                 await self._ensure_authenticated_unlocked()
                 cmd = f'<SET class="INPUT" id="{zone_id}"><BYPASS>{bypass}</BYPASS></SET>'
                 responses = await self._send_and_read_unlocked(
-                    cmd, wait_seconds=0.55, tail_seconds=0.08
+                    cmd, wait_seconds=0.55, tail_seconds=0.05, stop_on_result=True
                 )
                 for raw in responses:
                     err = _extract_result_error(raw)
@@ -495,7 +698,8 @@ class CCSMuSDOClient:
                 state_responses = await self._send_and_read_unlocked(
                     '<QUERY type="STATE" class="INPUT"/>',
                     wait_seconds=0.55,
-                    tail_seconds=0.08,
+                    tail_seconds=0.05,
+                    stop_on_result=True,
                 )
 
                 snapshot = self._new_snapshot(previous)
@@ -505,6 +709,170 @@ class CCSMuSDOClient:
                 zone = snapshot.zones.get(zone_id)
                 if zone is not None:
                     zone.bypass = str(bypass)
+
+                return snapshot
+            except CCSMuSDODisconnectedError:
+                raise
+            except Exception as err:
+                await self._close_unlocked()
+                raise CCSMuSDOError(str(err)) from err
+
+    async def async_set_output_state(
+        self,
+        output_id: str,
+        *,
+        curr_state: int | None = None,
+        x10_dim_value: int | None = None,
+        previous: PanelSnapshot | None = None,
+    ) -> PanelSnapshot:
+        """Stel de live toestand of dimwaarde van een uitgang (systeem of X10) in."""
+        async with self._io_lock:
+            if not self._connection_enabled:
+                raise CCSMuSDODisconnectedError("Verbinding met ccsMuSDO is uitgeschakeld.")
+            try:
+                await self._ensure_authenticated_unlocked()
+                snapshot = self._new_snapshot(previous)
+                output = snapshot.outputs.get(output_id)
+                if output is None:
+                    raise CCSMuSDOError(f"Onbekende output id={output_id}")
+
+                if output.is_x10:
+                    dim_val = (
+                        output.x10_dim_value
+                        if x10_dim_value is None
+                        else max(0, min(22, int(x10_dim_value)))
+                    )
+                    if output.x10_output_type == 1:
+                        state_val = 1 if dim_val > 0 else 0
+                        dim_val = state_val
+                    else:
+                        state_val = 1 if dim_val > 0 else 0
+
+                    output.x10_dim_value = dim_val
+                    output.curr_state = state_val
+
+                    triggers_xml = "".join(
+                        f'<INPUT id="{xml_escape(tid)}"/>' for tid in output.output_triggers
+                    )
+                    trigger_block = (
+                        f"<OUTPUT_TRIGGER>{triggers_xml}</OUTPUT_TRIGGER>"
+                        if triggers_xml
+                        else "<OUTPUT_TRIGGER/>"
+                    )
+                    update_xml = (
+                        "<CONFIG>"
+                        f'<UPDATE class="OUTPUT" id="{xml_escape(output.output_id)}" type="{output.output_type}">'
+                        f"<NAME>{xml_escape(output.name)}</NAME>"
+                        f"<CURR_STATE>{output.curr_state}</CURR_STATE>"
+                        f"<FUNCTION>{output.output_function}</FUNCTION>"
+                        f"<TIME>{output.time}</TIME>"
+                        f"<OPTIONS>{output.options}</OPTIONS>"
+                        f"{trigger_block}"
+                        "<X10>"
+                        f"<OUTPUT_TYPE>{output.x10_output_type}</OUTPUT_TYPE>"
+                        f"<DIM_VALUE>{output.x10_dim_value}</DIM_VALUE>"
+                        f"<HOUSE_CODE>{output.x10_house_code}</HOUSE_CODE>"
+                        f"<DEVICE_CODE>{output.x10_device_code}</DEVICE_CODE>"
+                        "</X10>"
+                        "</UPDATE>"
+                        "</CONFIG>"
+                    )
+                    update_responses = await self._send_and_read_unlocked(
+                        update_xml, wait_seconds=0.6, tail_seconds=0.05, stop_on_result=True
+                    )
+                    for raw in update_responses:
+                        err = _extract_result_error(raw)
+                        if err:
+                            raise CCSMuSDOError(err)
+                else:
+                    if curr_state is not None:
+                        output.curr_state = int(curr_state)
+                    else:
+                        output.curr_state = 1 if output.curr_state == 2 else 0
+
+                set_xml = (
+                    f'<SET class="OUTPUT" id="{xml_escape(output.output_id)}">'
+                    f"<NEW_STATE>{output.curr_state}</NEW_STATE>"
+                    "</SET>"
+                )
+                set_responses = await self._send_and_read_unlocked(
+                    set_xml, wait_seconds=0.6, tail_seconds=0.05, stop_on_result=True
+                )
+                for raw in set_responses:
+                    err = _extract_result_error(raw)
+                    if err:
+                        raise CCSMuSDOError(err)
+
+                snapshot.outputs[output_id] = output
+                return snapshot
+            except CCSMuSDODisconnectedError:
+                raise
+            except Exception as err:
+                await self._close_unlocked()
+                raise CCSMuSDOError(str(err)) from err
+
+    async def async_set_keypad_colors(
+        self,
+        keypad_id: str,
+        *,
+        blank_delay: int | None = None,
+        color_key_active: tuple[int, int, int] | None = None,
+        color_key_deactive: tuple[int, int, int] | None = None,
+        color_amb_active: tuple[int, int, int] | None = None,
+        color_amb_deactive: tuple[int, int, int] | None = None,
+        previous: PanelSnapshot | None = None,
+    ) -> PanelSnapshot:
+        """Update keypad LED colors and/or blank delay without stale read-back bounce."""
+        async with self._io_lock:
+            if not self._connection_enabled:
+                raise CCSMuSDODisconnectedError("Verbinding met ccsMuSDO is uitgeschakeld.")
+            try:
+                await self._ensure_authenticated_unlocked()
+                snapshot = self._new_snapshot(previous)
+                existing = snapshot.keypads.get(
+                    keypad_id, KeypadInfo(keypad_id=keypad_id, name=f"Keypad {keypad_id}")
+                )
+
+                delay_val = (
+                    existing.blank_delay
+                    if blank_delay is None
+                    else max(0, min(200, int(blank_delay)))
+                )
+                ka = color_key_active or existing.color_key_active
+                kd = color_key_deactive or existing.color_key_deactive
+                aa = color_amb_active or existing.color_amb_active
+                ad = color_amb_deactive or existing.color_amb_deactive
+
+                update_xml = (
+                    "<CONFIG>"
+                    f'<UPDATE class="KEYPAD" id="{keypad_id}">'
+                    f"<BLANK_DELAY>{delay_val}</BLANK_DELAY>"
+                    f"<COLOR_KEY_ACTIVE><RED>{ka[0]}</RED><GREEN>{ka[1]}</GREEN><BLUE>{ka[2]}</BLUE></COLOR_KEY_ACTIVE>"
+                    f"<COLOR_KEY_DEACTIVE><RED>{kd[0]}</RED><GREEN>{kd[1]}</GREEN><BLUE>{kd[2]}</BLUE></COLOR_KEY_DEACTIVE>"
+                    f"<COLOR_AMB_ACTIVE><RED>{aa[0]}</RED><GREEN>{aa[1]}</GREEN><BLUE>{aa[2]}</BLUE></COLOR_AMB_ACTIVE>"
+                    f"<COLOR_AMB_DEACTIVE><RED>{ad[0]}</RED><GREEN>{ad[1]}</GREEN><BLUE>{ad[2]}</BLUE></COLOR_AMB_DEACTIVE>"
+                    "</UPDATE>"
+                    "</CONFIG>"
+                )
+
+                responses = await self._send_and_read_unlocked(
+                    update_xml, wait_seconds=0.6, tail_seconds=0.04, stop_on_result=True
+                )
+                for raw in responses:
+                    err = _extract_result_error(raw)
+                    if err:
+                        raise CCSMuSDOError(err)
+
+                snapshot.keypads[keypad_id] = KeypadInfo(
+                    keypad_id=keypad_id,
+                    name=existing.name,
+                    device_id=existing.device_id,
+                    blank_delay=delay_val,
+                    color_key_active=ka,
+                    color_key_deactive=kd,
+                    color_amb_active=aa,
+                    color_amb_deactive=ad,
+                )
 
                 return snapshot
             except CCSMuSDODisconnectedError:
@@ -549,6 +917,47 @@ class CCSMuSDOClient:
                     source_code=scode,
                 )
             snapshot.troubles = updated_troubles
+
+        if root.tag == "RESULT" and root.attrib.get("type") == "LOGENTRY":
+            entries: list[LogEntryInfo] = []
+            for le_el in root.findall(".//LOGENTRY"):
+                eid = _parse_int(le_el.attrib.get("id"), 0)
+                event = _parse_int(le_el.findtext("EVENT"), -1)
+                actor_nr = _parse_int(le_el.findtext("ACTOR_NR"), 0)
+                victim_nr = _parse_int(le_el.findtext("VICTIM_NR"), 0)
+                text = (le_el.findtext("TEXT") or "").strip()
+                local_dt = (
+                    le_el.findtext("LOCAL_DATETIME")
+                    or le_el.findtext("DATETIME")
+                    or ""
+                ).strip()
+
+                formatted = _format_logentry(
+                    event=event,
+                    actor_nr=actor_nr,
+                    victim_nr=victim_nr,
+                    text=text,
+                    areas=snapshot.areas,
+                )
+                if formatted is None:
+                    continue
+
+                severity, description = formatted
+                entries.append(
+                    LogEntryInfo(
+                        entry_id=eid,
+                        local_datetime=local_dt,
+                        event=event,
+                        actor_nr=actor_nr,
+                        victim_nr=victim_nr,
+                        text=text,
+                        severity=severity,
+                        description=description,
+                    )
+                )
+
+            entries.reverse()
+            snapshot.log_entries = entries
 
         for area_el in root.findall(".//AREA"):
             aid = (area_el.attrib.get("id") or "").strip()
@@ -621,3 +1030,87 @@ class CCSMuSDOClient:
                 zone.areas = area_refs
 
             snapshot.zones[zid] = zone
+
+        for out_el in root.findall(".//OUTPUT"):
+            oid = (out_el.attrib.get("id") or "").strip()
+            if not oid:
+                continue
+            output = snapshot.outputs.get(oid) or OutputInfo(
+                output_id=oid, name=f"Output {oid}"
+            )
+
+            otype_attr = out_el.attrib.get("type")
+            if otype_attr is not None:
+                output.output_type = _parse_int(otype_attr, output.output_type)
+
+            name = (out_el.findtext("NAME") or "").strip()
+            if name:
+                output.name = name
+
+            output.curr_state = _parse_int(out_el.findtext("CURR_STATE"), output.curr_state)
+            output.output_function = _parse_int(
+                out_el.findtext("FUNCTION"), output.output_function
+            )
+            output.time = _parse_int(out_el.findtext("TIME"), output.time)
+            output.options = _parse_int(out_el.findtext("OPTIONS"), output.options)
+
+            x10_el = out_el.find("./X10")
+            if x10_el is not None:
+                output.x10_output_type = _parse_int(
+                    x10_el.findtext("OUTPUT_TYPE"), output.x10_output_type
+                )
+                output.x10_dim_value = _parse_int(
+                    x10_el.findtext("DIM_VALUE"), output.x10_dim_value
+                )
+                output.x10_house_code = _parse_int(
+                    x10_el.findtext("HOUSE_CODE"), output.x10_house_code
+                )
+                output.x10_device_code = _parse_int(
+                    x10_el.findtext("DEVICE_CODE"), output.x10_device_code
+                )
+
+            trigger_els = out_el.findall("./OUTPUT_TRIGGER/INPUT")
+            if trigger_els:
+                output.output_triggers = [
+                    (tr.attrib.get("id") or "").strip()
+                    for tr in trigger_els
+                    if (tr.attrib.get("id") or "").strip()
+                ]
+            elif out_el.find("./OUTPUT_TRIGGER") is not None:
+                output.output_triggers = []
+
+            snapshot.outputs[oid] = output
+
+        for kp_el in root.findall(".//KEYPAD"):
+            kid = (kp_el.attrib.get("id") or "").strip()
+            if not kid:
+                continue
+            keypad = snapshot.keypads.get(kid) or KeypadInfo(
+                keypad_id=kid, name=f"Keypad {kid}"
+            )
+
+            name = " ".join((kp_el.findtext("NAME") or "").split()).strip()
+            if name:
+                keypad.name = name
+
+            dev_id = (kp_el.findtext("DEVICE_ID") or "").strip()
+            if dev_id:
+                keypad.device_id = dev_id
+
+            keypad.blank_delay = _clamp_channel(
+                kp_el.findtext("BLANK_DELAY"), keypad.blank_delay
+            )
+            keypad.color_key_active = _parse_rgb_group(
+                kp_el, "COLOR_KEY_ACTIVE", keypad.color_key_active
+            )
+            keypad.color_key_deactive = _parse_rgb_group(
+                kp_el, "COLOR_KEY_DEACTIVE", keypad.color_key_deactive
+            )
+            keypad.color_amb_active = _parse_rgb_group(
+                kp_el, "COLOR_AMB_ACTIVE", keypad.color_amb_active
+            )
+            keypad.color_amb_deactive = _parse_rgb_group(
+                kp_el, "COLOR_AMB_DEACTIVE", keypad.color_amb_deactive
+            )
+
+            snapshot.keypads[kid] = keypad

@@ -14,48 +14,18 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .client import PanelSnapshot, ZoneInfo
-from .coordinator import CCSMuSDOConfigEntry, CCSMuSDODataCoordinator
-
-
-def _has_bit(value: int, bit: int) -> bool:
-    """Controleert of 0-based bit-index aanstaat (dec2bin(x, n) => bit n-1)."""
-    return bool(value & (1 << bit))
+from .client import LogEntryInfo, PanelSnapshot, ZoneInfo
+from .coordinator import (
+    CCSMuSDOConfigEntry,
+    CCSMuSDODataCoordinator,
+    classify_zone_state,
+    has_bit,
+    is_zone_bypassed,
+)
 
 
 def _active_bits(value: int, max_bit: int = 15) -> list[int]:
-    return [bit for bit in range(max_bit + 1) if _has_bit(value, bit)]
-
-
-def _classify_zone_state(state: int | None) -> str | None:
-    """
-    Vertaalt CURR_STATE naar paneelstatus voor de zone-sensor:
-    - 'bypassed'
-    - 'trouble'
-    - 'tamper'
-    - 'open'
-    - 'safe'
-    """
-    if state is None:
-        return None
-
-    b0 = _has_bit(state, 0)
-    b1 = _has_bit(state, 1)
-    b2 = _has_bit(state, 2)
-    b6 = _has_bit(state, 6)
-    b7 = _has_bit(state, 7)
-
-    if b7:
-        return "bypassed"
-    if (b0 and b1 and not b2) or (not b0 and b1 and b2 and b6):
-        return "trouble"
-    if not b0 and b1 and not b2:
-        return "tamper"
-    if (b0 and b1 and b2) or (not b0 and not b1 and b2):
-        return "open"
-    if b0 and not b1 and not b2:
-        return "safe"
-    return f"state_{state}"
+    return [bit for bit in range(max_bit + 1) if has_bit(value, bit)]
 
 
 def _icon_for_state(status: str | None) -> str:
@@ -159,6 +129,7 @@ async def async_setup_entry(
         CCSMuSDODiagnosticSensor(coordinator, entry, description)
         for description in DIAGNOSTIC_SENSORS
     ]
+    entities.append(CCSMuSDOLatestLogSensor(coordinator, entry))
 
     snapshot: PanelSnapshot | None = coordinator.data
     if snapshot:
@@ -214,6 +185,81 @@ class CCSMuSDODiagnosticSensor(
         return self.entity_description.attributes_fn(self.coordinator)
 
 
+class CCSMuSDOLatestLogSensor(
+    CoordinatorEntity[CCSMuSDODataCoordinator], SensorEntity
+):
+    """Laatste bekende gebeurtenis uit de ccsMuSDO-historie."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Laatste logbericht"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self,
+        coordinator: CCSMuSDODataCoordinator,
+        entry: CCSMuSDOConfigEntry,
+    ) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_latest_log"
+        self._attr_device_info = coordinator.device_info
+
+    @property
+    def available(self) -> bool:
+        return bool(
+            super().available
+            and self.coordinator.connection_enabled
+            and self.coordinator.data is not None
+        )
+
+    @property
+    def _entries(self) -> list[LogEntryInfo]:
+        if not self.coordinator.data:
+            return []
+        return self.coordinator.data.log_entries
+
+    @property
+    def native_value(self) -> str | None:
+        entries = self._entries
+        if not entries:
+            return None
+        return entries[0].description
+
+    @property
+    def icon(self) -> str:
+        entries = self._entries
+        if not entries:
+            return "mdi:history"
+        severity = entries[0].severity
+        if severity == "RED":
+            return "mdi:alarm-light"
+        if severity == "YELLOW":
+            return "mdi:alert"
+        return "mdi:shield-check"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        entries = self._entries
+        if not entries:
+            return {"history": []}
+        latest = entries[0]
+        return {
+            "id": latest.entry_id,
+            "datetime": latest.local_datetime,
+            "severity": latest.severity,
+            "event": latest.event,
+            "history": [
+                {
+                    "id": item.entry_id,
+                    "datetime": item.local_datetime,
+                    "severity": item.severity,
+                    "event": item.event,
+                    "description": item.description,
+                }
+                for item in entries[:10]
+            ],
+        }
+
+
 class CCSMuSDOZoneSensor(
     CoordinatorEntity[CCSMuSDODataCoordinator], SensorEntity
 ):
@@ -256,7 +302,7 @@ class CCSMuSDOZoneSensor(
         zone = self._zone
         if zone is None:
             return None
-        return _classify_zone_state(zone.curr_state)
+        return classify_zone_state(zone.curr_state)
 
     @property
     def icon(self) -> str:
@@ -268,9 +314,8 @@ class CCSMuSDOZoneSensor(
         if zone is None:
             return {}
 
-        status = _classify_zone_state(zone.curr_state)
+        status = classify_zone_state(zone.curr_state)
         bits = _active_bits(zone.curr_state) if zone.curr_state is not None else []
-        bypass_flag = zone.bypass in ("1", "true", "True")
 
         return {
             "zone_id": zone.zone_id,
@@ -281,7 +326,7 @@ class CCSMuSDOZoneSensor(
             "safe": status == "safe",
             "tamper": status == "tamper",
             "trouble": status == "trouble",
-            "bypassed": status == "bypassed" or bypass_flag,
+            "bypassed": is_zone_bypassed(zone),
             "bypass_raw": zone.bypass,
             "areas": zone.areas,
         }

@@ -1,9 +1,13 @@
 {
   "config": {
     "step": {
+      "dhcp": {
+        "title": "{name}",
+        "description": "ccsMuSDO panel detected at {host}. Enter the PIN code and WUI mCCS key to complete the connection."
+      },
       "user": {
-        "title": "Add ccsMuSDO device",
-        "description": "Connect locally to the ccsMuSDO alarm panel.",
+        "title": "Connect locally to the ccsMuSDO alarm panel.",
+        "description": "Not affiliated with or endorsed by ASB Security. Installing and using this integration is at your own risk and may compromise local security standards, certifications, or insurance requirements in your country.",
         "data": {
           "host": "IP address or hostname",
           "port": "TCP port",

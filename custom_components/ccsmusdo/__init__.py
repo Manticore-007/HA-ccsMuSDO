@@ -9,6 +9,7 @@ from .coordinator import CCSMuSDOConfigEntry, CCSMuSDODataCoordinator
 
 PLATFORMS: list[Platform] = [
     Platform.ALARM_CONTROL_PANEL,
+    Platform.LIGHT,
     Platform.SENSOR,
     Platform.SWITCH,
 ]
