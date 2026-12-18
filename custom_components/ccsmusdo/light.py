@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from homeassistant.components.light import (
+    ATTR_BRIGHTNESS,
     ATTR_RGB_COLOR,
     ColorMode,
     LightEntity,
@@ -12,7 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .client import KeypadInfo, PanelSnapshot
+from .client import KeypadInfo, OutputInfo, PanelSnapshot
 from .coordinator import CCSMuSDOConfigEntry, CCSMuSDODataCoordinator
 
 
@@ -70,6 +71,16 @@ async def async_setup_entry(
             for spec in KEYPAD_COLOR_GROUPS:
                 entities.append(
                     CCSMuSDOKeypadLight(coordinator, entry, keypad_id, spec)
+                )
+
+        sorted_outputs = sorted(
+            snapshot.outputs.values(),
+            key=lambda out: int(out.output_id) if out.output_id.isdigit() else 999999,
+        )
+        for output in sorted_outputs:
+            if output.allow_manual and output.is_dimmer:
+                entities.append(
+                    CCSMuSDODimmerLight(coordinator, entry, output.output_id)
                 )
 
     async_add_entities(entities)
@@ -154,4 +165,88 @@ class CCSMuSDOKeypadLight(
             keypad_id=self._keypad_id,
             channel_key=self._spec.client_kwarg,
             rgb=(0, 0, 0),
+        )
+
+
+class CCSMuSDODimmerLight(
+    CoordinatorEntity[CCSMuSDODataCoordinator], LightEntity
+):
+    """Dimbare X10-uitgang (0-22 stappen geschaald naar HA 0-255)."""
+
+    _attr_has_entity_name = True
+    _attr_color_mode = ColorMode.BRIGHTNESS
+    _attr_supported_color_modes = {ColorMode.BRIGHTNESS}
+
+    def __init__(
+        self,
+        coordinator: CCSMuSDODataCoordinator,
+        entry: CCSMuSDOConfigEntry,
+        output_id: str,
+    ) -> None:
+        super().__init__(coordinator)
+        self._entry = entry
+        self._output_id = output_id
+        self._attr_unique_id = f"{entry.entry_id}_output_light_{output_id}"
+        self._attr_device_info = coordinator.device_info
+
+        output = self._output
+        self._attr_name = output.name if output else f"Output {output_id}"
+
+    @property
+    def _output(self) -> OutputInfo | None:
+        if not self.coordinator.data:
+            return None
+        return self.coordinator.data.outputs.get(self._output_id)
+
+    @property
+    def available(self) -> bool:
+        return bool(
+            super().available
+            and self.coordinator.connection_enabled
+            and self.coordinator.last_update_success
+            and self._output is not None
+        )
+
+    @property
+    def is_on(self) -> bool:
+        output = self._output
+        return output is not None and output.x10_dim_value > 0
+
+    @property
+    def brightness(self) -> int | None:
+        output = self._output
+        if output is None:
+            return None
+        return round(output.x10_dim_value / 22 * 255)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        output = self._output
+        if output is None:
+            return {}
+        return {
+            "output_id": output.output_id,
+            "x10_dim_value": output.x10_dim_value,
+            "x10_house_code": output.x10_house_code,
+            "x10_device_code": output.x10_device_code,
+            "function": output.output_function,
+        }
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        brightness = kwargs.get(ATTR_BRIGHTNESS)
+        if brightness is not None:
+            dim_value = max(1, min(22, round(int(brightness) / 255 * 22)))
+        else:
+            output = self._output
+            dim_value = output.x10_dim_value if output and output.x10_dim_value > 0 else 22
+
+        await self.coordinator.async_set_output_state(
+            self._output_id,
+            x10_dim_value=dim_value,
+        )
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_output_state(
+            self._output_id,
+            x10_dim_value=0,
         )

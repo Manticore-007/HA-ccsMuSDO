@@ -3,34 +3,34 @@
     "step": {
       "dhcp": {
         "title": "{name}",
-        "description": "ccsMuSDO-paneel gedetecteerd op {host}. Vul de pincode en WUI mCCS-sleutel in om de verbinding te voltooien."
+        "description": "ccsMuSDO panel detected at {host}. Enter the PIN code and WUI mCCS key to complete the connection."
       },
       "user": {
-        "title": "ccsMuSDO",
-        "description": "Verbind lokaal met het ccsMuSDO-alarmpaneel.",
+        "title": "Connect locally to the ccsMuSDO alarm panel.",
+        "description": "Not affiliated with or endorsed by ASB Security. Installing and using this integration is at your own risk and may compromise local security standards, certifications, or insurance requirements in your country.",
         "data": {
-          "host": "IP-adres of hostnaam",
-          "port": "TCP-poort",
-          "pin": "Pincode",
-          "device_key": "WUI mCCS sleutel",
-          "scan_interval": "Poll-interval (seconden)"
+          "host": "IP address or hostname",
+          "port": "TCP port",
+          "pin": "PIN code",
+          "device_key": "WUI mCCS key",
+          "scan_interval": "Poll interval (seconds)"
         }
       }
     },
     "error": {
-      "cannot_connect": "Kan geen verbinding maken of inloggen op het paneel.",
-      "unknown": "Er is een onverwachte fout opgetreden."
+      "cannot_connect": "Cannot connect or log in to the panel.",
+      "unknown": "An unexpected error occurred."
     },
     "abort": {
-      "already_configured": "Dit paneel is al geconfigureerd."
+      "already_configured": "This panel is already configured."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "ccsMuSDO-opties",
+        "title": "ccsMuSDO options",
         "data": {
-          "scan_interval": "Poll-interval (seconden)"
+          "scan_interval": "Poll interval (seconds)"
         }
       }
     }

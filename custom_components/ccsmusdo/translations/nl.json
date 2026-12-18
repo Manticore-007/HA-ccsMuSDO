@@ -1,6 +1,10 @@
 {
   "config": {
     "step": {
+      "dhcp": {
+        "title": "{name}",
+        "description": "ccsMuSDO-paneel gedetecteerd op {host}. Vul de pincode en WUI mCCS-sleutel in om de verbinding te voltooien."
+      },
       "user": {
         "title": "Verbind lokaal met het ccsMuSDO-alarmpaneel.",
         "description": "Deze integratie is niet ontwikkeld of goedgekeurd door ASB Security. Gebruik is volledig op eigen risico en kan invloed hebben op geldende beveiligingsnormen, certificeringen of verzekeringsvoorwaarden in jouw land.",

@@ -8,6 +8,7 @@ import logging
 import re
 import xml.dom.minidom
 import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape as xml_escape
 
 from Crypto.Cipher import DES3
 from Crypto.Util.Padding import pad, unpad
@@ -70,14 +71,28 @@ class KeypadInfo:
 class OutputInfo:
     output_id: str
     name: str
-    output_type: str | None = None
-    curr_state: int | None = None
-    function: int | None = None
-    time: int | None = None
-    options: int | None = None
-    device_id: str | None = None
-    terminal_nr: str | None = None
-    areas: list[str] = field(default_factory=list)
+    output_type: int = 0
+    curr_state: int = 0
+    output_function: int = 0
+    time: int = 0
+    options: int = 0
+    output_triggers: list[str] = field(default_factory=list)
+    x10_output_type: int = 0
+    x10_dim_value: int = 0
+    x10_house_code: int = 0
+    x10_device_code: int = 0
+
+    @property
+    def allow_manual(self) -> bool:
+        return bool(self.options & (1 << 4))
+
+    @property
+    def is_x10(self) -> bool:
+        return self.output_type == 1
+
+    @property
+    def is_dimmer(self) -> bool:
+        return self.is_x10 and self.x10_output_type == 2
 
 
 @dataclass
@@ -170,6 +185,18 @@ def _clamp_channel(raw_val: str | None, fallback: int) -> int:
     except ValueError:
         return fallback
     return max(0, min(255, val))
+
+
+def _parse_int(raw_val: str | None, fallback: int = 0) -> int:
+    if raw_val is None:
+        return fallback
+    cleaned = raw_val.strip()
+    if not cleaned:
+        return fallback
+    try:
+        return int(cleaned)
+    except ValueError:
+        return fallback
 
 
 def _parse_rgb_group(
@@ -361,7 +388,10 @@ class CCSMuSDOClient:
         await self._connect_unlocked()
         if self._logged_in:
             return
-        login_xml = f"<LOGIN><USERNAME>{self.username}</USERNAME><PASS>{self.pincode}</PASS></LOGIN>"
+        login_xml = (
+            f"<LOGIN><USERNAME>{xml_escape(self.username)}</USERNAME>"
+            f"<PASS>{xml_escape(self.pincode)}</PASS></LOGIN>"
+        )
         responses = await self._send_and_read_unlocked(
             login_xml, wait_seconds=0.8, tail_seconds=0.05, stop_on_result=True
         )
@@ -452,7 +482,7 @@ class CCSMuSDOClient:
                 for k, v in (previous.keypads.items() if previous else {})
             },
             outputs={
-                k: OutputInfo(**v.__dict__)
+                k: OutputInfo(**{**v.__dict__, "output_triggers": list(v.output_triggers)})
                 for k, v in (previous.outputs.items() if previous else {})
             },
             product=(previous.product if previous and previous.product else self.product),
@@ -478,7 +508,6 @@ class CCSMuSDOClient:
                     '<QUERY type="TROUBLES"/>',
                     '<QUERY type="CONFIG" class="KEYPAD"/>',
                     '<QUERY type="CONFIG" class="OUTPUT"/>',
-                    '<QUERY type="STATE" class="OUTPUT"/>',
                 ):
                     messages.extend(
                         await self._send_and_read_unlocked(
@@ -592,31 +621,90 @@ class CCSMuSDOClient:
     async def async_set_output_state(
         self,
         output_id: str,
-        curr_state: int,
+        *,
+        curr_state: int | None = None,
+        x10_dim_value: int | None = None,
         previous: PanelSnapshot | None = None,
     ) -> PanelSnapshot:
-        """Schakel een output aan/uit via <SET class="OUTPUT" id="...">."""
+        """Stel de live toestand of dimwaarde van een uitgang (systeem of X10) in."""
         async with self._io_lock:
             if not self._connection_enabled:
                 raise CCSMuSDODisconnectedError("Verbinding met ccsMuSDO is uitgeschakeld.")
             try:
                 await self._ensure_authenticated_unlocked()
-                cmd = f'<SET class="OUTPUT" id="{output_id}"><NEW_STATE>{curr_state}</NEW_STATE></SET>'
-                responses = await self._send_and_read_unlocked(
-                    cmd, wait_seconds=0.6, tail_seconds=0.04, stop_on_result=True
+                snapshot = self._new_snapshot(previous)
+                output = snapshot.outputs.get(output_id)
+                if output is None:
+                    raise CCSMuSDOError(f"Onbekende output id={output_id}")
+
+                if output.is_x10:
+                    dim_val = (
+                        output.x10_dim_value
+                        if x10_dim_value is None
+                        else max(0, min(22, int(x10_dim_value)))
+                    )
+                    if output.x10_output_type == 1:
+                        state_val = 1 if dim_val > 0 else 0
+                        dim_val = state_val
+                    else:
+                        state_val = 1 if dim_val > 0 else 0
+
+                    output.x10_dim_value = dim_val
+                    output.curr_state = state_val
+
+                    triggers_xml = "".join(
+                        f'<INPUT id="{xml_escape(tid)}"/>' for tid in output.output_triggers
+                    )
+                    trigger_block = (
+                        f"<OUTPUT_TRIGGER>{triggers_xml}</OUTPUT_TRIGGER>"
+                        if triggers_xml
+                        else "<OUTPUT_TRIGGER/>"
+                    )
+                    update_xml = (
+                        "<CONFIG>"
+                        f'<UPDATE class="OUTPUT" id="{xml_escape(output.output_id)}" type="{output.output_type}">'
+                        f"<NAME>{xml_escape(output.name)}</NAME>"
+                        f"<CURR_STATE>{output.curr_state}</CURR_STATE>"
+                        f"<FUNCTION>{output.output_function}</FUNCTION>"
+                        f"<TIME>{output.time}</TIME>"
+                        f"<OPTIONS>{output.options}</OPTIONS>"
+                        f"{trigger_block}"
+                        "<X10>"
+                        f"<OUTPUT_TYPE>{output.x10_output_type}</OUTPUT_TYPE>"
+                        f"<DIM_VALUE>{output.x10_dim_value}</DIM_VALUE>"
+                        f"<HOUSE_CODE>{output.x10_house_code}</HOUSE_CODE>"
+                        f"<DEVICE_CODE>{output.x10_device_code}</DEVICE_CODE>"
+                        "</X10>"
+                        "</UPDATE>"
+                        "</CONFIG>"
+                    )
+                    update_responses = await self._send_and_read_unlocked(
+                        update_xml, wait_seconds=0.6, tail_seconds=0.05, stop_on_result=True
+                    )
+                    for raw in update_responses:
+                        err = _extract_result_error(raw)
+                        if err:
+                            raise CCSMuSDOError(err)
+                else:
+                    if curr_state is not None:
+                        output.curr_state = int(curr_state)
+                    else:
+                        output.curr_state = 1 if output.curr_state == 2 else 0
+
+                set_xml = (
+                    f'<SET class="OUTPUT" id="{xml_escape(output.output_id)}">'
+                    f"<NEW_STATE>{output.curr_state}</NEW_STATE>"
+                    "</SET>"
                 )
-                for raw in responses:
+                set_responses = await self._send_and_read_unlocked(
+                    set_xml, wait_seconds=0.6, tail_seconds=0.05, stop_on_result=True
+                )
+                for raw in set_responses:
                     err = _extract_result_error(raw)
                     if err:
                         raise CCSMuSDOError(err)
 
-                snapshot = self._new_snapshot(previous)
-                existing = snapshot.outputs.get(
-                    output_id, OutputInfo(output_id=output_id, name=f"Output {output_id}")
-                )
-                updated = OutputInfo(**existing.__dict__)
-                updated.curr_state = curr_state
-                snapshot.outputs[output_id] = updated
+                snapshot.outputs[output_id] = output
                 return snapshot
             except CCSMuSDODisconnectedError:
                 raise
@@ -803,6 +891,56 @@ class CCSMuSDOClient:
 
             snapshot.zones[zid] = zone
 
+        for out_el in root.findall(".//OUTPUT"):
+            oid = (out_el.attrib.get("id") or "").strip()
+            if not oid:
+                continue
+            output = snapshot.outputs.get(oid) or OutputInfo(
+                output_id=oid, name=f"Output {oid}"
+            )
+
+            otype_attr = out_el.attrib.get("type")
+            if otype_attr is not None:
+                output.output_type = _parse_int(otype_attr, output.output_type)
+
+            name = (out_el.findtext("NAME") or "").strip()
+            if name:
+                output.name = name
+
+            output.curr_state = _parse_int(out_el.findtext("CURR_STATE"), output.curr_state)
+            output.output_function = _parse_int(
+                out_el.findtext("FUNCTION"), output.output_function
+            )
+            output.time = _parse_int(out_el.findtext("TIME"), output.time)
+            output.options = _parse_int(out_el.findtext("OPTIONS"), output.options)
+
+            x10_el = out_el.find("./X10")
+            if x10_el is not None:
+                output.x10_output_type = _parse_int(
+                    x10_el.findtext("OUTPUT_TYPE"), output.x10_output_type
+                )
+                output.x10_dim_value = _parse_int(
+                    x10_el.findtext("DIM_VALUE"), output.x10_dim_value
+                )
+                output.x10_house_code = _parse_int(
+                    x10_el.findtext("HOUSE_CODE"), output.x10_house_code
+                )
+                output.x10_device_code = _parse_int(
+                    x10_el.findtext("DEVICE_CODE"), output.x10_device_code
+                )
+
+            trigger_els = out_el.findall("./OUTPUT_TRIGGER/INPUT")
+            if trigger_els:
+                output.output_triggers = [
+                    (tr.attrib.get("id") or "").strip()
+                    for tr in trigger_els
+                    if (tr.attrib.get("id") or "").strip()
+                ]
+            elif out_el.find("./OUTPUT_TRIGGER") is not None:
+                output.output_triggers = []
+
+            snapshot.outputs[oid] = output
+
         for kp_el in root.findall(".//KEYPAD"):
             kid = (kp_el.attrib.get("id") or "").strip()
             if not kid:
@@ -836,54 +974,3 @@ class CCSMuSDOClient:
             )
 
             snapshot.keypads[kid] = keypad
-
-        for out_el in root.findall(".//OUTPUT"):
-            oid = (out_el.attrib.get("id") or "").strip()
-            if not oid:
-                continue
-            out_type = (out_el.attrib.get("type") or "").strip() or None
-            output = snapshot.outputs.get(oid) or OutputInfo(
-                output_id=oid,
-                name=f"Output {oid}",
-                output_type=out_type,
-            )
-            if out_type is not None:
-                output.output_type = out_type
-
-            name = " ".join((out_el.findtext("NAME") or "").split()).strip()
-            if name:
-                output.name = name
-
-            curr_state = (out_el.findtext("CURR_STATE") or "").strip()
-            if curr_state.isdigit():
-                output.curr_state = int(curr_state)
-
-            func_val = (out_el.findtext("FUNCTION") or "").strip()
-            if func_val.isdigit():
-                output.function = int(func_val)
-
-            time_val = (out_el.findtext("TIME") or "").strip()
-            if time_val.isdigit():
-                output.time = int(time_val)
-
-            opt_val = (out_el.findtext("OPTIONS") or "").strip()
-            if opt_val.isdigit():
-                output.options = int(opt_val)
-
-            dev_id = (out_el.findtext("DEVICE_ID") or "").strip()
-            if dev_id:
-                output.device_id = dev_id
-
-            term_nr = (out_el.findtext("TERMINAL_NR") or "").strip()
-            if term_nr:
-                output.terminal_nr = term_nr
-
-            area_refs = [
-                (a.attrib.get("id") or "").strip()
-                for a in out_el.findall("./AREAS/AREA")
-                if (a.attrib.get("id") or "").strip()
-            ]
-            if area_refs:
-                output.areas = area_refs
-
-            snapshot.outputs[oid] = output

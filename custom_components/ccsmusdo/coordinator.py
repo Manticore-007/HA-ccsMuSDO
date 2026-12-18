@@ -16,7 +16,6 @@ from .client import (
     CCSMuSDODisconnectedError,
     CCSMuSDOError,
     KeypadInfo,
-    OutputInfo,
     PanelSnapshot,
     ZoneInfo,
 )
@@ -55,30 +54,58 @@ def _has_bits(value: int, required: int = 0, excluded: int = 0) -> bool:
     return (value & required) == required and (value & excluded) == 0
 
 
-def _has_bit(value: int, bit: int) -> bool:
+def has_bit(value: int, bit: int) -> bool:
     """Controleert of 0-based bit-index aanstaat."""
     return bool(value & (1 << bit))
 
 
-def is_zone_open(zone: ZoneInfo) -> bool:
-    """Bepaalt op basis van CURR_STATE of een zone open staat."""
-    state = zone.curr_state
+def is_zone_bypassed(zone: ZoneInfo | None) -> bool:
+    """Bepaalt of een zone is overbrugd via BYPASS-vlag of bit 7 in CURR_STATE."""
+    if zone is None:
+        return False
+    if zone.bypass in ("1", "true", "True"):
+        return True
+    if zone.curr_state is not None and has_bit(zone.curr_state, 7):
+        return True
+    return False
+
+
+def classify_zone_state(state: int | None) -> str | None:
+    """
+    Vertaalt CURR_STATE naar paneelstatus:
+    - 'bypassed'
+    - 'trouble'
+    - 'tamper'
+    - 'open'
+    - 'safe'
+    """
     if state is None:
-        return False
+        return None
 
-    b0 = _has_bit(state, 0)
-    b1 = _has_bit(state, 1)
-    b2 = _has_bit(state, 2)
-    b6 = _has_bit(state, 6)
-    b7 = _has_bit(state, 7)
+    b0 = has_bit(state, 0)
+    b1 = has_bit(state, 1)
+    b2 = has_bit(state, 2)
+    b6 = has_bit(state, 6)
+    b7 = has_bit(state, 7)
 
-    if b7 or zone.bypass in ("1", "true", "True"):
-        return False
+    if b7:
+        return "bypassed"
     if (b0 and b1 and not b2) or (not b0 and b1 and b2 and b6):
-        return False
+        return "trouble"
     if not b0 and b1 and not b2:
+        return "tamper"
+    if (b0 and b1 and b2) or (not b0 and not b1 and b2):
+        return "open"
+    if b0 and not b1 and not b2:
+        return "safe"
+    return f"state_{state}"
+
+
+def is_zone_open(zone: ZoneInfo) -> bool:
+    """Bepaalt op basis van CURR_STATE en bypass-status of een zone open staat."""
+    if is_zone_bypassed(zone):
         return False
-    return bool((b0 and b1 and b2) or (not b0 and not b1 and b2))
+    return classify_zone_state(zone.curr_state) == "open"
 
 
 def get_open_zones(snapshot: PanelSnapshot | None) -> list[dict[str, Any]]:
@@ -270,7 +297,6 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         self.client = client
         self.entry = entry
         self._keypad_write_until: float = 0.0
-        self._output_write_until: float = 0.0
 
     @property
     def connection_enabled(self) -> bool:
@@ -406,16 +432,13 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         previous_snapshot = self.data
         try:
             snapshot = await self.client.async_fetch_snapshot(previous=previous_snapshot)
-            now = time.monotonic()
-            if previous_snapshot is not None and now < self._keypad_write_until:
+            if (
+                previous_snapshot is not None
+                and time.monotonic() < self._keypad_write_until
+            ):
                 snapshot.keypads = {
                     k: KeypadInfo(**v.__dict__)
                     for k, v in previous_snapshot.keypads.items()
-                }
-            if previous_snapshot is not None and now < self._output_write_until:
-                snapshot.outputs = {
-                    k: OutputInfo(**v.__dict__)
-                    for k, v in previous_snapshot.outputs.items()
                 }
             return snapshot
         except CCSMuSDODisconnectedError:
@@ -452,6 +475,7 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         """Schakel alle bekende areas (of area '1' als fallback) naar new_state."""
         area_ids = list(self.data.areas.keys()) if self.data and self.data.areas else ["1"]
         snapshot = self.data
+        updated = False
         try:
             for area_id in area_ids:
                 snapshot = await self.client.async_set_area_state(
@@ -459,10 +483,12 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
                     new_state=new_state,
                     previous=snapshot,
                 )
+                updated = True
         except CCSMuSDOError as err:
             raise UpdateFailed(str(err)) from err
-
-        self.async_set_updated_data(snapshot)
+        finally:
+            if updated and snapshot is not None:
+                self.async_set_updated_data(snapshot)
 
     async def async_set_zone_bypass(self, zone_id: str, bypass: int) -> None:
         try:
@@ -476,30 +502,23 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
 
         self.async_set_updated_data(snapshot)
 
-    async def async_set_output_state(self, output_id: str, curr_state: int) -> None:
-        """Schakel een output optimistisch aan/uit zonder UI-terugstuitering."""
-        previous_snapshot = self.data
-        self._output_write_until = time.monotonic() + 3.0
-
-        if previous_snapshot is not None:
-            optimistic = self.client._new_snapshot(previous_snapshot)
-            out = optimistic.outputs.get(output_id)
-            if out is not None:
-                out.curr_state = curr_state
-                self.async_set_updated_data(optimistic)
-
+    async def async_set_output_state(
+        self,
+        output_id: str,
+        *,
+        curr_state: int | None = None,
+        x10_dim_value: int | None = None,
+    ) -> None:
         try:
             snapshot = await self.client.async_set_output_state(
                 output_id=output_id,
                 curr_state=curr_state,
-                previous=self.data or previous_snapshot,
+                x10_dim_value=x10_dim_value,
+                previous=self.data,
             )
         except CCSMuSDOError as err:
-            if previous_snapshot is not None:
-                self.async_set_updated_data(previous_snapshot)
             raise UpdateFailed(str(err)) from err
 
-        self._output_write_until = time.monotonic() + 3.0
         self.async_set_updated_data(snapshot)
 
     async def async_set_keypad_rgb(

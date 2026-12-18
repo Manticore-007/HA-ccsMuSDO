@@ -3,64 +3,17 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .client import OutputInfo, PanelSnapshot, ZoneInfo
-from .coordinator import CCSMuSDOConfigEntry, CCSMuSDODataCoordinator
-
-OUTPUT_FUNCTION_LABELS: dict[int, str] = {
-    0: "No Function",
-    1: "Strobe",
-    2: "Siren",
-    4: "Follow Entry / Exit Delay",
-    5: "Follow Entry Delay",
-    6: "Follow Exit Delay",
-    8: "Follow Function Key",
-    9: "System Trouble",
-    13: "Zone Alarm (DEOL)",
-    14: "Zone Fault (DEOL)",
-    15: "Zone Tamper (DEOL)",
-    16: "Zone Follow",
-    17: "Buzzer Follow",
-    18: "Armed Away",
-    19: "Time Schedule Active",
-    22: "Armed Stay",
-    23: "Fire Alarm",
-    25: "Fire And Alarm",
-    32: "Permanent On",
-    33: "Armed Stay / Away",
-    34: "Lighting Control",
-}
-
-
-def _has_bit(value: int | None, bit: int) -> bool:
-    if value is None:
-        return False
-    return bool(value & (1 << bit))
-
-
-def _is_zone_bypassed(zone: ZoneInfo | None) -> bool:
-    if zone is None:
-        return False
-    if zone.bypass in ("1", "true", "True"):
-        return True
-    if zone.bypass in ("0", "false", "False"):
-        return False
-    return False
-
-
-def _icon_for_output(output: OutputInfo | None, is_on: bool) -> str:
-    if output is not None:
-        if output.function == 1:
-            return "mdi:alarm-light" if is_on else "mdi:alarm-light-outline"
-        if output.function == 2:
-            return "mdi:bullhorn" if is_on else "mdi:bullhorn-outline"
-        if output.function == 34:
-            return "mdi:lightbulb" if is_on else "mdi:lightbulb-outline"
-    return "mdi:electric-switch-closed" if is_on else "mdi:electric-switch"
+from .coordinator import (
+    CCSMuSDOConfigEntry,
+    CCSMuSDODataCoordinator,
+    is_zone_bypassed,
+)
 
 
 async def async_setup_entry(
@@ -81,11 +34,15 @@ async def async_setup_entry(
         ):
             entities.append(CCSMuSDOZoneBypassSwitch(coordinator, entry, zone_id))
 
-        for output_id in sorted(
-            snapshot.outputs.keys(),
-            key=lambda item: int(item) if item.isdigit() else 999999,
-        ):
-            entities.append(CCSMuSDOOutputSwitch(coordinator, entry, output_id))
+        sorted_outputs = sorted(
+            snapshot.outputs.values(),
+            key=lambda out: int(out.output_id) if out.output_id.isdigit() else 999999,
+        )
+        for output in sorted_outputs:
+            if output.allow_manual and not output.is_dimmer:
+                entities.append(
+                    CCSMuSDOOutputSwitch(coordinator, entry, output.output_id)
+                )
 
     async_add_entities(entities)
 
@@ -98,7 +55,7 @@ class CCSMuSDOConnectionSwitch(
     _attr_has_entity_name = True
     _attr_name = "Verbinding"
     _attr_device_class = SwitchDeviceClass.SWITCH
-    _attr_icon = "mdi:lan-connect"
+    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(
         self,
@@ -118,6 +75,14 @@ class CCSMuSDOConnectionSwitch(
     @property
     def is_on(self) -> bool:
         return bool(self.coordinator.connection_enabled)
+
+    @property
+    def icon(self) -> str:
+        return (
+            "mdi:lan-connect"
+            if self.coordinator.client.is_connected
+            else "mdi:lan-disconnect"
+        )
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -177,7 +142,7 @@ class CCSMuSDOZoneBypassSwitch(
 
     @property
     def is_on(self) -> bool:
-        return _is_zone_bypassed(self._zone)
+        return is_zone_bypassed(self._zone)
 
     @property
     def icon(self) -> str:
@@ -204,7 +169,7 @@ class CCSMuSDOZoneBypassSwitch(
 class CCSMuSDOOutputSwitch(
     CoordinatorEntity[CCSMuSDODataCoordinator], SwitchEntity
 ):
-    """Schakelaar voor een programmeerbare output van het ccsMuSDO-paneel."""
+    """Switch voor handmatig bedienbare systeem- en X10-relaisuitgangen."""
 
     _attr_has_entity_name = True
     _attr_device_class = SwitchDeviceClass.SWITCH
@@ -218,11 +183,11 @@ class CCSMuSDOOutputSwitch(
         super().__init__(coordinator)
         self._entry = entry
         self._output_id = output_id
-        self._attr_unique_id = f"{entry.entry_id}_output_{output_id}"
+        self._attr_unique_id = f"{entry.entry_id}_output_switch_{output_id}"
+        self._attr_device_info = coordinator.device_info
 
         output = self._output
         self._attr_name = output.name if output else f"Output {output_id}"
-        self._attr_device_info = coordinator.device_info
 
     @property
     def _output(self) -> OutputInfo | None:
@@ -236,48 +201,55 @@ class CCSMuSDOOutputSwitch(
             super().available
             and self.coordinator.connection_enabled
             and self.coordinator.last_update_success
-            and self.coordinator.data is not None
             and self._output is not None
         )
 
     @property
     def is_on(self) -> bool:
         output = self._output
-        if output is None or output.curr_state is None:
+        if output is None:
             return False
-        return output.curr_state > 0
+        if output.is_x10:
+            return output.x10_dim_value > 0 or output.curr_state == 1
+        return output.curr_state == 1
 
     @property
     def icon(self) -> str:
-        return _icon_for_output(self._output, self.is_on)
+        return "mdi:toggle-switch" if self.is_on else "mdi:toggle-switch-off-outline"
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         output = self._output
         if output is None:
             return {}
-
         return {
             "output_id": output.output_id,
             "output_type": output.output_type,
-            "raw_curr_state": output.curr_state,
-            "function": output.function,
-            "function_label": (
-                OUTPUT_FUNCTION_LABELS.get(output.function, f"unknown_{output.function}")
-                if output.function is not None
-                else None
-            ),
-            "time": output.time,
-            "options": output.options,
-            "inverted": _has_bit(output.options, 0),
-            "allow_manual": _has_bit(output.options, 4),
-            "device_id": output.device_id,
-            "terminal_nr": output.terminal_nr,
-            "areas": output.areas,
+            "curr_state": output.curr_state,
+            "function": output.output_function,
+            "is_x10": output.is_x10,
+            "x10_house_code": output.x10_house_code if output.is_x10 else None,
+            "x10_device_code": output.x10_device_code if output.is_x10 else None,
         }
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        await self.coordinator.async_set_output_state(self._output_id, 2)
+        output = self._output
+        if output is not None and output.is_x10:
+            await self.coordinator.async_set_output_state(
+                self._output_id, x10_dim_value=1
+            )
+        else:
+            await self.coordinator.async_set_output_state(
+                self._output_id, curr_state=1
+            )
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        await self.coordinator.async_set_output_state(self._output_id, 0)
+        output = self._output
+        if output is not None and output.is_x10:
+            await self.coordinator.async_set_output_state(
+                self._output_id, x10_dim_value=0
+            )
+        else:
+            await self.coordinator.async_set_output_state(
+                self._output_id, curr_state=0
+            )
