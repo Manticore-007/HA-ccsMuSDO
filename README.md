@@ -2,14 +2,42 @@
 
 <img width="1280" height="640" alt="preview" src="https://github.com/user-attachments/assets/8c783ee3-6375-40af-ba3e-524f5d7d722e" />
 
-Local integration for the ccsMuSDO alarm system by ASB Security via encrypted (3DES/ECB) XML communication over TCP.
+A Home Assistant integration for ccsMuSDO — the burglary alarm system series by ASB Security. The integration auto-discovers your ccsMuSDO devices and exposes them as full Home Assistant devices with entities and services.
 
-## Components
-- **Alarm Control Panel:** Area status (`disarmed`, `arming`, `armed_home`, `armed_away`, `triggered`), arming/disarming, and error details (`open_zones`, `troubles`, `last_error`) in the attributes.
-- **Zone Sensors:** One `sensor` entity per zone with panel status (`safe`, `open`, `tamper`, `trouble`, `bypassed`) and details in the attributes.
-- **Switches:**
-  - `Connection` under *Controls* to toggle the TCP connection on/off.
-  - Zone bypass switches (`EntityCategory.CONFIG`) to bypass zones.
+## Features
+- **Auto-Discovery:** Auto-Discovers the device by it's MAC-address.
+- **Controls:** (Dis)arming the system, toggle outputs, configure colors of the keypads, bypass inputs, toggle connection.
+- **Sensors:** Inputs, outputs, latest log entry, product, troubles, system state, UDID, time connected, firmware version.
+
+## Installation
+### Marketplace
+ccsMusdo needs a GitHub-link to be installed.
+
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Manticore-007&repository=https%3A%2F%2Fgithub.com%2FManticore-007%2FHA-ccsMuSDO&category=integration)
+1. Open ***Marketplace*** in Home Assistant
+2. Click **Add from link**.
+3. Copy the URL from this page to the box and click **Add*.
+4. Search for **ccsMuSDO**.
+5. Click **Install**.
+6. Restart Home Assistant.
+
+### Devices and Integrations
+#### Auto-Discovery:
+1. The ccsMuSDO must be rebooted or disconnect and reconnect it's ethernet cable.
+2. The device will be discovered automatically.
+3. Click **Add**.
+
+#### Manual:
+1. Click **Add Integration**.
+2. Search for **ccsMuSDO**.
+3. Click **ccsMuSDO**.
+
+#### ----------
+4. Enter **IP address** of ccsMuSDO.
+5. Enter **port**.
+6. Enter **PIN code**.
+7. Enter **WUI mCCS key**, to be found in [0] - System Menu -> [9] WUI mCCS key.
+8. Set **poll interval** to your liking.
 
 > **Tested Hardware & Firmware**  
 > This integration has been tested with an **CCS7100** running firmware **V2.69_R7** on PCB hardware version **2.6**. Behavior on other models, firmware revisions, or hardware versions may vary.
