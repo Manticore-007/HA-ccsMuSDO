@@ -11,3 +11,4 @@ Feature: add DHCP auto-discovery with MAC address display and automatic host upd
 Fix: unify config flow unique_id handling and add dhcp and scan_interval strings
 Feature: add posibility to set colors of keypads
 Feature: add outputs
+Feature: add latest log entry
