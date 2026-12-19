@@ -16,6 +16,7 @@ from .client import (
     CCSMuSDODisconnectedError,
     CCSMuSDOError,
     KeypadInfo,
+    OutputInfo,
     PanelSnapshot,
     ZoneInfo,
 )
@@ -297,6 +298,7 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         self.client = client
         self.entry = entry
         self._keypad_write_until: float = 0.0
+        self._output_write_until: float = 0.0
 
     @property
     def connection_enabled(self) -> bool:
@@ -432,13 +434,18 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         previous_snapshot = self.data
         try:
             snapshot = await self.client.async_fetch_snapshot(previous=previous_snapshot)
-            if (
-                previous_snapshot is not None
-                and time.monotonic() < self._keypad_write_until
-            ):
+            now = time.monotonic()
+            if previous_snapshot is not None and now < self._keypad_write_until:
                 snapshot.keypads = {
                     k: KeypadInfo(**v.__dict__)
                     for k, v in previous_snapshot.keypads.items()
+                }
+            if previous_snapshot is not None and now < self._output_write_until:
+                snapshot.outputs = {
+                    k: OutputInfo(
+                        **{**v.__dict__, "output_triggers": list(v.output_triggers)}
+                    )
+                    for k, v in previous_snapshot.outputs.items()
                 }
             return snapshot
         except CCSMuSDODisconnectedError:
@@ -478,14 +485,15 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         updated = False
         try:
             for area_id in area_ids:
-                snapshot = await self.client.async_set_area_state(
-                    area_id=area_id,
-                    new_state=new_state,
-                    previous=snapshot,
-                )
+                try:
+                    snapshot = await self.client.async_set_area_state(
+                        area_id=area_id,
+                        new_state=new_state,
+                        previous=snapshot,
+                    )
+                except CCSMuSDOError as err:
+                    raise UpdateFailed(f"Area {area_id}: {err}") from err
                 updated = True
-        except CCSMuSDOError as err:
-            raise UpdateFailed(str(err)) from err
         finally:
             if updated and snapshot is not None:
                 self.async_set_updated_data(snapshot)
@@ -509,16 +517,30 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         curr_state: int | None = None,
         x10_dim_value: int | None = None,
     ) -> None:
+        previous_snapshot = self.data
+        self._output_write_until = time.monotonic() + 3.0
+
+        if previous_snapshot is not None and x10_dim_value is not None:
+            optimistic = self.client._new_snapshot(previous_snapshot)
+            out = optimistic.outputs.get(output_id)
+            if out is not None:
+                out.x10_dim_value = max(0, min(22, int(x10_dim_value)))
+                out.curr_state = 1 if out.x10_dim_value > 0 else 0
+                self.async_set_updated_data(optimistic)
+
         try:
             snapshot = await self.client.async_set_output_state(
                 output_id=output_id,
                 curr_state=curr_state,
                 x10_dim_value=x10_dim_value,
-                previous=self.data,
+                previous=self.data or previous_snapshot,
             )
         except CCSMuSDOError as err:
+            if previous_snapshot is not None:
+                self.async_set_updated_data(previous_snapshot)
             raise UpdateFailed(str(err)) from err
 
+        self._output_write_until = time.monotonic() + 3.0
         self.async_set_updated_data(snapshot)
 
     async def async_set_keypad_rgb(

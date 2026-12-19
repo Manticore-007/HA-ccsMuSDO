@@ -34,5 +34,31 @@
         }
       }
     }
+  },
+  "entity": {
+    "alarm_control_panel": {
+      "alarm": {
+        "name": "Alarm"
+      }
+    },
+    "sensor": {
+      "system_state": { "name": "Systeemstatus" },
+      "troubles_count": { "name": "Storingen" },
+      "open_zones_count": { "name": "Open zones" },
+      "connection_uptime": { "name": "Verbindingstijd" },
+      "product": { "name": "Product" },
+      "version": { "name": "Versie" },
+      "udid": { "name": "UDID" },
+      "latest_log": { "name": "Laatste logbericht" }
+    },
+    "switch": {
+      "connection": { "name": "Verbinding" }
+    },
+    "light": {
+      "key_active": { "name": "{keypad_name} Toetsen actief" },
+      "key_deactive": { "name": "{keypad_name} Toetsen inactief" },
+      "amb_active": { "name": "{keypad_name} Sfeerlicht actief" },
+      "amb_deactive": { "name": "{keypad_name} Sfeerlicht inactief" }
+    }
   }
 }

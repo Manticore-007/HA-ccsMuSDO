@@ -20,7 +20,6 @@ from .coordinator import CCSMuSDOConfigEntry, CCSMuSDODataCoordinator
 @dataclass(frozen=True)
 class _KeypadColorGroupSpec:
     suffix: str
-    label: str
     attr_name: str
     client_kwarg: str
 
@@ -28,25 +27,21 @@ class _KeypadColorGroupSpec:
 KEYPAD_COLOR_GROUPS: tuple[_KeypadColorGroupSpec, ...] = (
     _KeypadColorGroupSpec(
         suffix="key_active",
-        label="Key Active",
         attr_name="color_key_active",
         client_kwarg="color_key_active",
     ),
     _KeypadColorGroupSpec(
         suffix="key_deactive",
-        label="Key Deactive",
         attr_name="color_key_deactive",
         client_kwarg="color_key_deactive",
     ),
     _KeypadColorGroupSpec(
         suffix="amb_active",
-        label="Ambient Active",
         attr_name="color_amb_active",
         client_kwarg="color_amb_active",
     ),
     _KeypadColorGroupSpec(
         suffix="amb_deactive",
-        label="Ambient Deactive",
         attr_name="color_amb_deactive",
         client_kwarg="color_amb_deactive",
     ),
@@ -111,7 +106,8 @@ class CCSMuSDOKeypadLight(
 
         keypad = self._keypad
         base_name = keypad.name if keypad else f"Keypad {keypad_id}"
-        self._attr_name = f"{base_name} {spec.label}"
+        self._attr_translation_key = spec.suffix
+        self._attr_translation_placeholders = {"keypad_name": base_name}
 
     @property
     def _keypad(self) -> KeypadInfo | None:

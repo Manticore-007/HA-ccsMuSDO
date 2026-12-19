@@ -51,7 +51,7 @@ class CCSMuSDOAlarmControlPanel(
     """Alarm Control Panel voor het ASB Security ccsMuSDO-paneel."""
 
     _attr_has_entity_name = True
-    _attr_name = "Alarm"
+    _attr_translation_key = "alarm"
     _attr_code_arm_required = False
     _attr_code_disarm_required = False
     _attr_supported_features = (

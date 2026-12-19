@@ -3,6 +3,7 @@ from __future__ import annotations
 DOMAIN = "ccsmusdo"
 
 CONF_DEVICE_KEY = "device_key"
+CONF_SCAN_INTERVAL = "scan_interval"
 
 DEFAULT_PORT = 20002
 DEFAULT_USERNAME = "FlashUser"

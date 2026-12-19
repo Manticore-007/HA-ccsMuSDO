@@ -53,7 +53,7 @@ class CCSMuSDOConnectionSwitch(
     """Switch om de TCP-verbinding met het ccsMuSDO-paneel te openen of te sluiten."""
 
     _attr_has_entity_name = True
-    _attr_name = "Verbinding"
+    _attr_translation_key = "connection"
     _attr_device_class = SwitchDeviceClass.SWITCH
     _attr_entity_category = EntityCategory.CONFIG
 

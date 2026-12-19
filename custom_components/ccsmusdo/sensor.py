@@ -53,7 +53,7 @@ class CCSMuSDOSensorDescription(SensorEntityDescription):
 DIAGNOSTIC_SENSORS: tuple[CCSMuSDOSensorDescription, ...] = (
     CCSMuSDOSensorDescription(
         key="system_state",
-        name="Systeemstatus",
+        translation_key="system_state",
         entity_category=EntityCategory.DIAGNOSTIC,
         icon="mdi:shield-sync-outline",
         value_fn=lambda c: c.system_state,
@@ -66,7 +66,7 @@ DIAGNOSTIC_SENSORS: tuple[CCSMuSDOSensorDescription, ...] = (
     ),
     CCSMuSDOSensorDescription(
         key="troubles_count",
-        name="Storingen",
+        translation_key="troubles_count",
         entity_category=EntityCategory.DIAGNOSTIC,
         state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:alert-circle-outline",
@@ -78,7 +78,7 @@ DIAGNOSTIC_SENSORS: tuple[CCSMuSDOSensorDescription, ...] = (
     ),
     CCSMuSDOSensorDescription(
         key="open_zones_count",
-        name="Open zones",
+        translation_key="open_zones_count",
         entity_category=EntityCategory.DIAGNOSTIC,
         state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:door-open",
@@ -89,7 +89,7 @@ DIAGNOSTIC_SENSORS: tuple[CCSMuSDOSensorDescription, ...] = (
     ),
     CCSMuSDOSensorDescription(
         key="connection_uptime",
-        name="Verbindingstijd",
+        translation_key="connection_uptime",
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.TIMESTAMP,
         icon="mdi:timer-outline",
@@ -97,21 +97,21 @@ DIAGNOSTIC_SENSORS: tuple[CCSMuSDOSensorDescription, ...] = (
     ),
     CCSMuSDOSensorDescription(
         key="product",
-        name="Product",
+        translation_key="product",
         entity_category=EntityCategory.DIAGNOSTIC,
         icon="mdi:chip",
         value_fn=lambda c: c.product,
     ),
     CCSMuSDOSensorDescription(
         key="version",
-        name="Versie",
+        translation_key="version",
         entity_category=EntityCategory.DIAGNOSTIC,
         icon="mdi:tag-outline",
         value_fn=lambda c: c.version,
     ),
     CCSMuSDOSensorDescription(
         key="udid",
-        name="UDID",
+        translation_key="udid",
         entity_category=EntityCategory.DIAGNOSTIC,
         icon="mdi:identifier",
         value_fn=lambda c: c.udid,
@@ -191,7 +191,7 @@ class CCSMuSDOLatestLogSensor(
     """Laatste bekende gebeurtenis uit de ccsMuSDO-historie."""
 
     _attr_has_entity_name = True
-    _attr_name = "Laatste logbericht"
+    _attr_translation_key = "latest_log"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(

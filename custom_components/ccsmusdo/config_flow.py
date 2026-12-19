@@ -12,11 +12,15 @@ from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from .client import CCSMuSDOClient, CCSMuSDOError
-from .const import CONF_DEVICE_KEY, DEFAULT_PORT, DEFAULT_SCAN_INTERVAL, DOMAIN
+from .const import (
+    CONF_DEVICE_KEY,
+    CONF_SCAN_INTERVAL,
+    DEFAULT_PORT,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+)
 
 _LOGGER = logging.getLogger(__name__)
-
-CONF_SCAN_INTERVAL = "scan_interval"
 
 
 class CCSMuSDOConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -68,10 +72,6 @@ class CCSMuSDOConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 user_input.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
             )
 
-            unique_id = self._discovered_mac or f"{host}:{port}"
-            await self.async_set_unique_id(unique_id)
-            self._abort_if_unique_id_configured(updates={CONF_HOST: host})
-
             client = CCSMuSDOClient(
                 host=host,
                 pincode=pin,
@@ -93,6 +93,10 @@ class CCSMuSDOConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 await client.close()
 
             if not errors:
+                unique_id = self._discovered_mac or f"{host}:{port}"
+                await self.async_set_unique_id(unique_id)
+                self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+
                 entry_title = product_name or f"ccsMuSDO ({host})"
                 return self.async_create_entry(
                     title=entry_title,
@@ -131,14 +135,11 @@ class CCSMuSDOConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(
         config_entry: config_entries.ConfigEntry,
     ) -> CCSMuSDOOptionsFlow:
-        return CCSMuSDOOptionsFlow(config_entry)
+        return CCSMuSDOOptionsFlow()
 
 
 class CCSMuSDOOptionsFlow(config_entries.OptionsFlow):
     """Opties zoals poll-interval."""
-
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        self._config_entry = config_entry
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -146,7 +147,7 @@ class CCSMuSDOOptionsFlow(config_entries.OptionsFlow):
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
 
-        current_interval = self._config_entry.options.get(
+        current_interval = self.config_entry.options.get(
             CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
         )
 
