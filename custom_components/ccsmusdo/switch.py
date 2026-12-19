@@ -222,15 +222,7 @@ class CCSMuSDOOutputSwitch(
         output = self._output
         if output is None:
             return {}
-        return {
-            "output_id": output.output_id,
-            "output_type": output.output_type,
-            "curr_state": output.curr_state,
-            "function": output.output_function,
-            "is_x10": output.is_x10,
-            "x10_house_code": output.x10_house_code if output.is_x10 else None,
-            "x10_device_code": output.x10_device_code if output.is_x10 else None,
-        }
+        return output.to_dict()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         output = self._output

@@ -220,13 +220,7 @@ class CCSMuSDODimmerLight(
         output = self._output
         if output is None:
             return {}
-        return {
-            "output_id": output.output_id,
-            "x10_dim_value": output.x10_dim_value,
-            "x10_house_code": output.x10_house_code,
-            "x10_device_code": output.x10_device_code,
-            "function": output.output_function,
-        }
+        return output.to_dict()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         brightness = kwargs.get(ATTR_BRIGHTNESS)

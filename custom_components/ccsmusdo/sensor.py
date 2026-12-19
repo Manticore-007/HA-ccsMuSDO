@@ -99,6 +99,25 @@ DIAGNOSTIC_SENSORS: tuple[CCSMuSDOSensorDescription, ...] = (
         },
     ),
     CCSMuSDOSensorDescription(
+        key="system_config",
+        translation_key="system_config",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:cog-outline",
+        value_fn=lambda c: c.system_config.name if c.system_config else None,
+        attributes_fn=lambda c: c.system_config.to_dict() if c.system_config else {},
+    ),
+    CCSMuSDOSensorDescription(
+        key="mbus_devices",
+        translation_key="mbus_devices",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:expansion-card-variant",
+        value_fn=lambda c: len(c.mbus_devices_list),
+        attributes_fn=lambda c: {
+            "devices": c.mbus_devices_list,
+        },
+    ),
+    CCSMuSDOSensorDescription(
         key="connection_uptime",
         translation_key="connection_uptime",
         entity_category=EntityCategory.DIAGNOSTIC,

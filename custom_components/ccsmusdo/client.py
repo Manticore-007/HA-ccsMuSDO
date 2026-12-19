@@ -61,6 +61,43 @@ USER_METHOD_LABELS: dict[int, str] = {
     5: "card_or_code",
 }
 
+OUTPUT_FUNCTION_LABELS: dict[int, str] = {
+    0: "No Function",
+    1: "Strobe",
+    2: "Siren",
+    4: "Follow Entry / Exit Delay",
+    5: "Follow Entry Delay",
+    6: "Follow Exit Delay",
+    8: "Follow Function Key",
+    9: "System Trouble",
+    13: "Zone Alarm (DEOL)",
+    14: "Zone Fault (DEOL)",
+    15: "Zone Tamper (DEOL)",
+    16: "Zone Follow",
+    17: "Buzzer Follow",
+    18: "Armed Away",
+    19: "Time Schedule Active",
+    22: "Armed Stay",
+    23: "Fire Alarm",
+    25: "Fire And Alarm",
+    32: "Permanent On",
+    33: "Armed Stay / Away",
+    34: "Lighting Control",
+}
+
+X10_HOUSE_CODES: dict[int, str] = {
+    0x06: "A", 0x0E: "B", 0x02: "C", 0x0A: "D",
+    0x01: "E", 0x09: "F", 0x05: "G", 0x0D: "H",
+    0x07: "I", 0x0F: "J", 0x03: "K", 0x0B: "L",
+    0x00: "M", 0x08: "N", 0x04: "O", 0x0C: "P",
+}
+
+X10_DEVICE_CODES: dict[int, str] = {
+    0x06: "1", 0x0E: "2", 0x02: "3", 0x0A: "4",
+    0x01: "5", 0x09: "6", 0x05: "7", 0x0D: "8",
+    0x07: "9", 0x0F: "10", 0x03: "11", 0x0B: "12",
+    0x00: "13", 0x08: "14", 0x04: "15", 0x0C: "16",
+}
 
 class CCSMuSDOError(Exception):
     """Basisfout voor communicatie met het ccsMuSDO-paneel."""
@@ -130,6 +167,10 @@ class OutputInfo:
         return bool(self.options & (1 << 4))
 
     @property
+    def inverted(self) -> bool:
+        return bool(self.options & (1 << 0))
+
+    @property
     def is_x10(self) -> bool:
         return self.output_type == 1
 
@@ -137,6 +178,43 @@ class OutputInfo:
     def is_dimmer(self) -> bool:
         return self.is_x10 and self.x10_output_type == 2
 
+    @property
+    def function_label(self) -> str:
+        return OUTPUT_FUNCTION_LABELS.get(
+            self.output_function, f"Unknown ({self.output_function})"
+        )
+
+    @property
+    def x10_house_label(self) -> str | None:
+        return X10_HOUSE_CODES.get(self.x10_house_code) if self.is_x10 else None
+
+    @property
+    def x10_device_label(self) -> str | None:
+        return X10_DEVICE_CODES.get(self.x10_device_code) if self.is_x10 else None
+
+    def to_dict(self) -> dict[str, object]:
+        """Return output metadata with human-readable function and X10 labels."""
+        return {
+            "id": self.output_id,
+            "name": self.name,
+            "type": self.output_type,
+            "curr_state": self.curr_state,
+            "output_function": self.output_function,
+            "function_label": self.function_label,
+            "time": self.time,
+            "options": self.options,
+            "inverted": self.inverted,
+            "allow_manual": self.allow_manual,
+            "output_triggers": list(self.output_triggers),
+            "is_x10": self.is_x10,
+            "is_dimmer": self.is_dimmer,
+            "x10_output_type": self.x10_output_type if self.is_x10 else None,
+            "x10_dim_value": self.x10_dim_value if self.is_x10 else None,
+            "x10_house_code": self.x10_house_code if self.is_x10 else None,
+            "x10_house_label": self.x10_house_label,
+            "x10_device_code": self.x10_device_code if self.is_x10 else None,
+            "x10_device_label": self.x10_device_label,
+        }
 
 @dataclass
 class UserInfo:
@@ -176,6 +254,90 @@ class UserInfo:
             "web_access": self.has_option(USER_OPT_WEB_ACCESS),
         }
 
+@dataclass
+class MBusInfo:
+    mbus_id: str
+    name: str
+    device_type: int = 0
+    version: str = ""
+    ip: str = ""
+    sn: int = 0
+    connection_type: int = 0
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.mbus_id,
+            "name": self.name,
+            "type": self.device_type,
+            "version": self.version,
+            "ip": self.ip,
+            "sn": self.sn,
+            "connection_type": self.connection_type,
+        }
+
+@dataclass
+class SystemInfo:
+    system_id: str = "1"
+    name: str = ""
+    lock: int = 0
+    lock_time: int = 0
+    pre_auto_arm: int = 0
+    next_auto_arm: int = 0
+    disp_del: int = 0
+    rep_del: int = 0
+    pac_tx_delay: int = 0
+    options: int = 0
+    security: int = 0
+    menu_logout_time: int = 0
+    time_zone: int = 0
+    dst: bool = False
+    test_hours: int = 0
+    test_minutes: int = 0
+
+    @property
+    def six_digit_pins(self) -> bool:
+        return bool(self.options & (1 << 0))
+
+    @property
+    def allow_arm_230v_trouble(self) -> bool:
+        return bool(self.options & (1 << 1))
+
+    @property
+    def allow_arm_battery_trouble(self) -> bool:
+        return bool(self.options & (1 << 2))
+
+    @property
+    def allow_arm_any_trouble(self) -> bool:
+        return bool(self.options & (1 << 3))
+
+    @property
+    def trouble_reset_by_installer(self) -> bool:
+        return bool(self.options & (1 << 5))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.system_id,
+            "name": self.name,
+            "six_digit_pins": self.six_digit_pins,
+            "allow_arm_230v_trouble": self.allow_arm_230v_trouble,
+            "allow_arm_battery_trouble": self.allow_arm_battery_trouble,
+            "allow_arm_any_trouble": self.allow_arm_any_trouble,
+            "trouble_reset_by_installer": self.trouble_reset_by_installer,
+            "lock": self.lock,
+            "lock_time": self.lock_time,
+            "pre_auto_arm": self.pre_auto_arm,
+            "next_auto_arm": self.next_auto_arm,
+            "disp_del": self.disp_del,
+            "rep_del": self.rep_del,
+            "pac_tx_delay": self.pac_tx_delay,
+            "options_raw": self.options,
+            "security": self.security,
+            "menu_logout_time": self.menu_logout_time,
+            "time_zone": self.time_zone,
+            "dst": self.dst,
+            "test_hours": self.test_hours,
+            "test_minutes": self.test_minutes,
+        }
 
 @dataclass
 class LogEntryInfo:
@@ -195,6 +357,7 @@ class PanelSnapshot:
     zones: dict[str, ZoneInfo] = field(default_factory=dict)
     troubles: dict[str, TroubleInfo] = field(default_factory=dict)
     keypads: dict[str, KeypadInfo] = field(default_factory=dict)
+    mbus_devices: dict[str, MBusInfo] = field(default_factory=dict)
     outputs: dict[str, OutputInfo] = field(default_factory=dict)
     users: dict[str, UserInfo] = field(default_factory=dict)
     log_entries: list[LogEntryInfo] = field(default_factory=list)
@@ -202,6 +365,7 @@ class PanelSnapshot:
     version: str | None = None
     udid: str | None = None
     session_started_at: datetime | None = None
+    system_config: SystemInfo | None = None
 
 
 def parse_panel_datetime(raw_value: str | None) -> datetime | None:
@@ -639,6 +803,15 @@ class CCSMuSDOClient:
                 k: KeypadInfo(**v.__dict__)
                 for k, v in (previous.keypads.items() if previous else {})
             },
+            mbus_devices={
+                k: MBusInfo(**v.__dict__)
+                for k, v in (previous.mbus_devices.items() if previous else {})
+            },
+            system_config=(
+                SystemInfo(**previous.system_config.__dict__)
+                if previous and previous.system_config
+                else None
+            ),
             outputs={
                 k: OutputInfo(**{**v.__dict__, "output_triggers": list(v.output_triggers)})
                 for k, v in (previous.outputs.items() if previous else {})
@@ -670,6 +843,8 @@ class CCSMuSDOClient:
                     '<QUERY type="STATE" class="INPUT"/>',
                     '<QUERY type="TROUBLES"/>',
                     '<QUERY type="CONFIG" class="KEYPAD"/>',
+                    '<QUERY type="CONFIG" class="MBUS"/>',
+                    '<QUERY type="CONFIG" class="SYSTEM"/>',
                     '<QUERY type="CONFIG" class="OUTPUT"/>',
                     '<QUERY type="CONFIG" class="USER"/>',
                     '<QUERY type="LOGENTRY" id="0" from="0" count="10"/>',
@@ -1330,6 +1505,28 @@ class CCSMuSDOClient:
 
             snapshot.keypads[kid] = keypad
 
+        for mbus_el in root.findall(".//MBUS"):
+            mid = (mbus_el.attrib.get("id") or "").strip()
+            if not mid:
+                continue
+            dev = snapshot.mbus_devices.get(mid) or MBusInfo(
+                mbus_id=mid, name=f"MBUS {mid}"
+            )
+
+            name = (mbus_el.findtext("NAME") or "").strip()
+            if name:
+                dev.name = name
+
+            dev.device_type = _parse_int(mbus_el.findtext("TYPE"), dev.device_type)
+            dev.version = (mbus_el.findtext("VERSION") or "").strip() or dev.version
+            dev.ip = (mbus_el.findtext("IP") or "").strip() or dev.ip
+            dev.sn = _parse_int(mbus_el.findtext("SN"), dev.sn)
+            dev.connection_type = _parse_int(
+                mbus_el.findtext("CONNECTION_TYPE"), dev.connection_type
+            )
+
+            snapshot.mbus_devices[mid] = dev
+
         for usr_el in root.findall(".//USER"):
             uid = (usr_el.attrib.get("id") or "").strip()
             if not uid:
@@ -1356,3 +1553,27 @@ class CCSMuSDOClient:
                 user.areas = area_refs
 
             snapshot.users[uid] = user
+
+        for sys_el in root.findall(".//SYSTEM"):
+            sid = (sys_el.attrib.get("id") or "1").strip()
+            cfg = snapshot.system_config or SystemInfo(system_id=sid)
+            name = (sys_el.findtext("NAME") or "").strip()
+            if name:
+                cfg.name = name
+            cfg.lock = _parse_int(sys_el.findtext("LOCK"), cfg.lock)
+            cfg.lock_time = _parse_int(sys_el.findtext("LOCK_TIME"), cfg.lock_time)
+            cfg.pre_auto_arm = _parse_int(sys_el.findtext("PRE_AUTO_ARM"), cfg.pre_auto_arm)
+            cfg.next_auto_arm = _parse_int(sys_el.findtext("NEXT_AUTO_ARM"), cfg.next_auto_arm)
+            cfg.disp_del = _parse_int(sys_el.findtext("DISP_DEL"), cfg.disp_del)
+            cfg.rep_del = _parse_int(sys_el.findtext("REP_DEL"), cfg.rep_del)
+            cfg.pac_tx_delay = _parse_int(sys_el.findtext("PAC_TX_DELAY"), cfg.pac_tx_delay)
+            cfg.options = _parse_int(sys_el.findtext("OPTIONS"), cfg.options)
+            cfg.security = _parse_int(sys_el.findtext("SECURITY"), cfg.security)
+            cfg.menu_logout_time = _parse_int(sys_el.findtext("MENU_LOGOUT_TIME"), cfg.menu_logout_time)
+            cfg.time_zone = _parse_int(sys_el.findtext("TIMEZONE"), cfg.time_zone)
+            dst_raw = (sys_el.findtext("DST") or "").strip().lower()
+            if dst_raw:
+                cfg.dst = dst_raw in {"1", "true", "yes"}
+            cfg.test_hours = _parse_int(sys_el.findtext("TEST_HOURS"), cfg.test_hours)
+            cfg.test_minutes = _parse_int(sys_el.findtext("TEST_MINUTES"), cfg.test_minutes)
+            snapshot.system_config = cfg

@@ -73,6 +73,12 @@
       },
       "latest_log": {
         "name": "Laatste logbericht"
+      },
+      "mbus_devices": {
+        "name": "MBUS-apparaten"
+      },
+      "system_config": {
+        "name": "Systeemconfiguratie"
       }
     },
     "switch": {

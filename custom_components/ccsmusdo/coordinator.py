@@ -19,6 +19,7 @@ from .client import (
     OutputInfo,
     PanelSnapshot,
     ZoneInfo,
+    SystemInfo,
 )
 from .const import DOMAIN
 
@@ -361,6 +362,24 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
                 key=lambda u: int(u.user_id) if u.user_id.isdigit() else 999999,
             )
         ]
+
+    @property
+    def mbus_devices_list(self) -> list[dict[str, Any]]:
+        if not self.data or not self.data.mbus_devices:
+            return []
+        return [
+            dev.to_dict()
+            for dev in sorted(
+                self.data.mbus_devices.values(),
+                key=lambda d: int(d.mbus_id) if d.mbus_id.isdigit() else 999999,
+            )
+        ]
+
+    @property
+    def system_config(self) -> SystemInfo | None:
+        if not self.data:
+            return None
+        return self.data.system_config
 
     @property
     def troubles_list(self) -> list[dict[str, Any]]:
