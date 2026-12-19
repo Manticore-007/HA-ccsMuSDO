@@ -15,3 +15,4 @@ Feature: add latest log entry
 
 0.4.0-alpha (in development)
 ------------------------------------------------------------------------
+Feature: add user management via actions

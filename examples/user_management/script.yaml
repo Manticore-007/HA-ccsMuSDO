@@ -1,0 +1,125 @@
+ccsmusdo_load_user:
+  alias: "ccsMuSDO: Load user into form"
+  mode: single
+  sequence:
+    - variables:
+        users: "{{ state_attr('sensor.ccs7100_users', 'users') or [] }}" # change sensor to your own entity
+        u: >-
+          {% set tid = states('input_text.ccsmusdo_user_id') | trim | string %}
+          {% set ns = namespace(found=none) %}
+          {% for item in users %}
+            {% if item.id | string == tid %}
+              {% set ns.found = item %}
+            {% endif %}
+          {% endfor %}
+          {{ ns.found }}
+    - if:
+        - condition: template
+          value_template: "{{ u is not none }}"
+      then:
+        - action: input_text.set_value
+          target:
+            entity_id: input_text.ccsmusdo_user_name
+          data:
+            value: "{{ u.name }}"
+        - action: input_text.set_value
+          target:
+            entity_id: input_text.ccsmusdo_user_pin
+          data:
+            value: ""
+        - action: input_text.set_value
+          target:
+            entity_id: input_text.ccsmusdo_user_areas
+          data:
+            value: "{{ u.areas | join(',') }}"
+        - action: input_select.select_option
+          target:
+            entity_id: input_select.ccsmusdo_user_method
+          data:
+            option: "{{ u.method_label }}"
+        - action: "input_boolean.turn_{{ 'on' if u.arm else 'off' }}"
+          target:
+            entity_id: input_boolean.ccsmusdo_user_arm
+        - action: "input_boolean.turn_{{ 'on' if u.disarm else 'off' }}"
+          target:
+            entity_id: input_boolean.ccsmusdo_user_disarm
+        - action: "input_boolean.turn_{{ 'on' if u.arm_partly else 'off' }}"
+          target:
+            entity_id: input_boolean.ccsmusdo_user_arm_partly
+        - action: "input_boolean.turn_{{ 'on' if u.bypass else 'off' }}"
+          target:
+            entity_id: input_boolean.ccsmusdo_user_bypass
+        - action: "input_boolean.turn_{{ 'on' if u.set_outputs else 'off' }}"
+          target:
+            entity_id: input_boolean.ccsmusdo_user_set_outputs
+        - action: "input_boolean.turn_{{ 'on' if u.cancel_auto_arm else 'off' }}"
+          target:
+            entity_id: input_boolean.ccsmusdo_user_cancel_auto_arm
+        - action: "input_boolean.turn_{{ 'on' if u.start_walktest else 'off' }}"
+          target:
+            entity_id: input_boolean.ccsmusdo_user_start_walktest
+        - action: "input_boolean.turn_{{ 'on' if u.change_keypad_settings else 'off' }}"
+          target:
+            entity_id: input_boolean.ccsmusdo_user_change_keypad_settings
+        - action: "input_boolean.turn_{{ 'on' if u.area_master_code else 'off' }}"
+          target:
+            entity_id: input_boolean.ccsmusdo_user_area_master_code
+        - action: "input_boolean.turn_{{ 'on' if u.web_access else 'off' }}"
+          target:
+            entity_id: input_boolean.ccsmusdo_user_web_access
+        - action: "input_boolean.turn_{{ 'on' if u.duress_code else 'off' }}"
+          target:
+            entity_id: input_boolean.ccsmusdo_user_duress_code
+
+ccsmusdo_save_user:
+  alias: "ccsMuSDO: Save / Create user"
+  mode: single
+  sequence:
+    - variables:
+        uid: "{{ states('input_text.ccsmusdo_user_id') | trim | string }}"
+        pin_val: "{{ states('input_text.ccsmusdo_user_pin') | trim }}"
+        areas_list: >-
+          {{ states('input_text.ccsmusdo_user_areas').split(',')
+             | map('trim') | reject('equalto', '') | list }}
+        common_data:
+          name: "{{ states('input_text.ccsmusdo_user_name') }}"
+          method: "{{ states('input_select.ccsmusdo_user_method') }}"
+          areas: "{{ areas_list }}"
+          arm: "{{ is_state('input_boolean.ccsmusdo_user_arm', 'on') }}"
+          disarm: "{{ is_state('input_boolean.ccsmusdo_user_disarm', 'on') }}"
+          arm_partly: "{{ is_state('input_boolean.ccsmusdo_user_arm_partly', 'on') }}"
+          bypass: "{{ is_state('input_boolean.ccsmusdo_user_bypass', 'on') }}"
+          set_outputs: "{{ is_state('input_boolean.ccsmusdo_user_set_outputs', 'on') }}"
+          cancel_auto_arm: "{{ is_state('input_boolean.ccsmusdo_user_cancel_auto_arm', 'on') }}"
+          start_walktest: "{{ is_state('input_boolean.ccsmusdo_user_start_walktest', 'on') }}"
+          change_keypad_settings: "{{ is_state('input_boolean.ccsmusdo_user_change_keypad_settings', 'on') }}"
+          area_master_code: "{{ is_state('input_boolean.ccsmusdo_user_area_master_code', 'on') }}"
+          web_access: "{{ is_state('input_boolean.ccsmusdo_user_web_access', 'on') }}"
+          duress_code: "{{ is_state('input_boolean.ccsmusdo_user_duress_code', 'on') }}"
+    - if:
+        - condition: template
+          value_template: "{{ uid in ['', '0'] }}"
+      then:
+        - action: ccsmusdo.create_user
+          data: "{{ dict(common_data, pin=pin_val) }}"
+      else:
+        - action: ccsmusdo.update_user
+          data: >-
+            {% if pin_val != '' %}
+              {{ dict(common_data, user_id=uid, pin=pin_val) }}
+            {% else %}
+              {{ dict(common_data, user_id=uid) }}
+            {% endif %}
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.ccsmusdo_user_pin
+      data:
+        value: ""
+
+ccsmusdo_delete_user:
+  alias: "ccsMuSDO: Delete user"
+  mode: single
+  sequence:
+    - action: ccsmusdo.delete_user
+      data:
+        user_id: "{{ states('input_text.ccsmusdo_user_id') | trim | string }}"

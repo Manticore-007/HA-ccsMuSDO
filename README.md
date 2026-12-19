@@ -9,6 +9,7 @@ A Home Assistant integration for ccsMuSDO — the burglary alarm system series b
 - **Auto-Discovery:** Auto-Discovers the device by it's MAC-address.
 - **Controls:** (Dis)arming the system, toggle outputs, configure colors of the keypads, bypass inputs, toggle connection.
 - **Sensors:** Inputs, outputs, latest log entry, product, troubles, system state, UDID, time connected, firmware version.
+- **Actions:** User management; creating, update and delete users via actions.
 
 ## Installation
 ### Marketplace

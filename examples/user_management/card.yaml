@@ -1,0 +1,89 @@
+type: vertical-stack
+cards:
+  - type: markdown
+    title: ccsMuSDO Users
+    content: > # change sensor to your own entity
+      {% set users = state_attr('sensor.ccs7100_users', 'users') or [] %}
+
+      {% if users | length == 0 %}
+
+      _No users loaded._
+
+      {% else %}
+
+      | ID | Name | Method | Areas | Permissions |
+
+      | :--- | :--- | :--- | :--- | :--- |
+
+      {% for u in users -%}
+
+      {%- set perms = [] -%}
+
+      {%- if u.arm %}{% set perms = perms + ['Arm'] %}{% endif -%}
+
+      {%- if u.disarm %}{% set perms = perms + ['Disarm'] %}{% endif -%}
+
+      {%- if u.arm_partly %}{% set perms = perms + ['Stay'] %}{% endif -%}
+
+      {%- if u.bypass %}{% set perms = perms + ['Bypass'] %}{% endif -%}
+
+      {%- if u.set_outputs %}{% set perms = perms + ['Out'] %}{% endif -%}
+
+      {%- if u.web_access %}{% set perms = perms + ['Web'] %}{% endif -%}
+
+      {%- if u.area_master_code %}{% set perms = perms + ['Master'] %}{% endif
+      -%}
+
+      {%- if u.duress_code %}{% set perms = perms + ['Duress'] %}{% endif -%}
+
+      | `{{ u.id }}` | **{{ u.name }}** | {{ u.method_label }} | {{ u.areas |
+      join(', ') }} | {{ perms | join(', ') or 'None' }} |
+
+      {% endfor %}
+
+      {% endif %}
+  - type: entities
+    title: Add / Edit User
+    show_header_toggle: false
+    entities:
+      - input_text.ccsmusdo_user_id
+      - type: button
+        name: Load User by ID
+        action_name: Load
+        tap_action:
+          action: call-service
+          service: script.ccsmusdo_load_user
+      - type: divider
+      - input_text.ccsmusdo_user_name
+      - input_text.ccsmusdo_user_pin
+      - input_select.ccsmusdo_user_method
+      - input_text.ccsmusdo_user_areas
+      - type: section
+        label: Permissions
+      - input_boolean.ccsmusdo_user_arm
+      - input_boolean.ccsmusdo_user_disarm
+      - input_boolean.ccsmusdo_user_arm_partly
+      - input_boolean.ccsmusdo_user_bypass
+      - input_boolean.ccsmusdo_user_set_outputs
+      - input_boolean.ccsmusdo_user_cancel_auto_arm
+      - input_boolean.ccsmusdo_user_start_walktest
+      - input_boolean.ccsmusdo_user_change_keypad_settings
+      - input_boolean.ccsmusdo_user_area_master_code
+      - input_boolean.ccsmusdo_user_web_access
+      - input_boolean.ccsmusdo_user_duress_code
+  - type: horizontal-stack
+    cards:
+      - type: button
+        name: Save / Create
+        icon: mdi:content-save
+        tap_action:
+          action: call-service
+          service: script.ccsmusdo_save_user
+      - type: button
+        name: Delete User
+        icon: mdi:account-remove
+        tap_action:
+          action: call-service
+          service: script.ccsmusdo_delete_user
+          confirmation:
+            text: Delete this user ID from the ccsMuSDO panel?

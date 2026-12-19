@@ -1,0 +1,46 @@
+input_text:
+  ccsmusdo_user_id:
+    name: "User ID (0 = new)"
+    initial: "0"
+  ccsmusdo_user_name:
+    name: "User Name"
+  ccsmusdo_user_pin:
+    name: "User PIN (4 or 6 digits)"
+    mode: password
+  ccsmusdo_user_areas:
+    name: "Areas (comma-separated, e.g. 1,2)"
+    initial: "1"
+
+input_select:
+  ccsmusdo_user_method:
+    name: "Access Method"
+    options:
+      - pin_only
+      - card_first
+      - card_only
+      - card_and_code
+      - card_or_code
+
+input_boolean:
+  ccsmusdo_user_arm:
+    name: "Arm"
+  ccsmusdo_user_disarm:
+    name: "Disarm"
+  ccsmusdo_user_arm_partly:
+    name: "Arm partly (Stay)"
+  ccsmusdo_user_bypass:
+    name: "Bypass zones"
+  ccsmusdo_user_set_outputs:
+    name: "Set outputs"
+  ccsmusdo_user_cancel_auto_arm:
+    name: "Cancel auto-arm"
+  ccsmusdo_user_start_walktest:
+    name: "Start walk test"
+  ccsmusdo_user_change_keypad_settings:
+    name: "Change keypad settings"
+  ccsmusdo_user_area_master_code:
+    name: "Area master code"
+  ccsmusdo_user_web_access:
+    name: "Web / App access"
+  ccsmusdo_user_duress_code:
+    name: "Duress code (silent panic)"
