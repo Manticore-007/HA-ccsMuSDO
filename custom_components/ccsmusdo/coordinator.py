@@ -622,3 +622,10 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
             raise UpdateFailed(str(err)) from err
 
         self.async_set_updated_data(snapshot)
+
+    async def async_sync_time(self) -> None:
+            """Synchronize the panel clock with Home Assistant's local time."""
+            try:
+                await self.client.async_sync_time()
+            except CCSMuSDOError as err:
+                raise UpdateFailed(str(err)) from err

@@ -1067,6 +1067,35 @@ class CCSMuSDOClient:
                 await self._close_unlocked()
                 raise CCSMuSDOError(str(err)) from err
 
+    async def async_sync_time(self, timestamp: str | None = None) -> None:
+        """Synchronize the panel system clock (YYYY-MM-DD HH:MM:SS)."""
+        async with self._io_lock:
+            if not self._connection_enabled:
+                raise CCSMuSDODisconnectedError("Verbinding met ccsMuSDO is uitgeschakeld.")
+            try:
+                await self._ensure_authenticated_unlocked()
+                if timestamp is None:
+                    timestamp = dt_util.now().strftime("%Y-%m-%d %H:%M:%S")
+                update_xml = (
+                    "<CONFIG>"
+                    "<SYSDATE>"
+                    f"<DATETIME>{xml_escape(timestamp)}</DATETIME>"
+                    "</SYSDATE>"
+                    "</CONFIG>"
+                )
+                responses = await self._send_and_read_unlocked(
+                    update_xml, wait_seconds=0.6, tail_seconds=0.05, stop_on_result=True
+                )
+                for raw in responses:
+                    err = _extract_result_error(raw)
+                    if err:
+                        raise CCSMuSDOError(err)
+            except CCSMuSDODisconnectedError:
+                raise
+            except Exception as err:
+                await self._close_unlocked()
+                raise CCSMuSDOError(str(err)) from err
+
     @staticmethod
     def _apply_xml_to_snapshot(raw_xml: str, snapshot: PanelSnapshot) -> None:
         try:

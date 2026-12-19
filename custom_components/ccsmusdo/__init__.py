@@ -31,6 +31,7 @@ from .coordinator import CCSMuSDOConfigEntry, CCSMuSDODataCoordinator
 
 PLATFORMS: list[Platform] = [
     Platform.ALARM_CONTROL_PANEL,
+    Platform.BUTTON,
     Platform.LIGHT,
     Platform.SENSOR,
     Platform.SWITCH,
@@ -39,6 +40,7 @@ PLATFORMS: list[Platform] = [
 SERVICE_CREATE_USER = "create_user"
 SERVICE_UPDATE_USER = "update_user"
 SERVICE_DELETE_USER = "delete_user"
+SERVICE_SYNC_TIME = "sync_time"
 
 _METHOD_MAP: dict[str, int] = {
     "pin_only": 1,
@@ -190,6 +192,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: CCSMuSDOConfigEntry) -> 
             coord = _get_active_coordinator(hass)
             await coord.async_delete_user(user_id=call.data["user_id"])
 
+        async def _handle_sync_time(call: ServiceCall) -> None:
+            coord = _get_active_coordinator(hass)
+            await coord.async_sync_time()
+
         hass.services.async_register(
             DOMAIN, SERVICE_CREATE_USER, _handle_create_user, schema=_CREATE_USER_SCHEMA
         )
@@ -198,6 +204,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: CCSMuSDOConfigEntry) -> 
         )
         hass.services.async_register(
             DOMAIN, SERVICE_DELETE_USER, _handle_delete_user, schema=_DELETE_USER_SCHEMA
+        )
+        hass.services.async_register(
+            DOMAIN, SERVICE_SYNC_TIME, _handle_sync_time
         )
 
     return True
@@ -215,6 +224,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: CCSMuSDOConfigEntry) ->
             hass.services.async_remove(DOMAIN, SERVICE_CREATE_USER)
             hass.services.async_remove(DOMAIN, SERVICE_UPDATE_USER)
             hass.services.async_remove(DOMAIN, SERVICE_DELETE_USER)
+            hass.services.async_remove(DOMAIN, SERVICE_SYNC_TIME)
     return unload_ok
 
 

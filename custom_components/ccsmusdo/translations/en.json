@@ -41,25 +41,58 @@
         "name": "Alarm"
       }
     },
+    "button": {
+      "sync_time": {
+        "name": "Sync time"
+      }
+    },
     "sensor": {
-      "system_state": { "name": "System state" },
-      "troubles_count": { "name": "Troubles" },
-      "open_zones_count": { "name": "Open zones" },
-      "users_count": { "name": "Users" },
-      "connection_uptime": { "name": "Connection uptime" },
-      "product": { "name": "Product" },
-      "version": { "name": "Version" },
-      "udid": { "name": "UDID" },
-      "latest_log": { "name": "Latest log entry" }
+      "system_state": {
+        "name": "System state"
+      },
+      "troubles_count": {
+        "name": "Troubles"
+      },
+      "open_zones_count": {
+        "name": "Open zones"
+      },
+      "users_count": {
+        "name": "Users"
+      },
+      "connection_uptime": {
+        "name": "Connection uptime"
+      },
+      "product": {
+        "name": "Product"
+      },
+      "version": {
+        "name": "Version"
+      },
+      "udid": {
+        "name": "UDID"
+      },
+      "latest_log": {
+        "name": "Latest log entry"
+      }
     },
     "switch": {
-      "connection": { "name": "Connection" }
+      "connection": {
+        "name": "Connection"
+      }
     },
     "light": {
-      "key_active": { "name": "{keypad_name} Key Active" },
-      "key_deactive": { "name": "{keypad_name} Key Deactive" },
-      "amb_active": { "name": "{keypad_name} Ambient Active" },
-      "amb_deactive": { "name": "{keypad_name} Ambient Deactive" }
+      "key_active": {
+        "name": "{keypad_name} Key Active"
+      },
+      "key_deactive": {
+        "name": "{keypad_name} Key Deactive"
+      },
+      "amb_active": {
+        "name": "{keypad_name} Ambient Active"
+      },
+      "amb_deactive": {
+        "name": "{keypad_name} Ambient Deactive"
+      }
     }
   }
 }

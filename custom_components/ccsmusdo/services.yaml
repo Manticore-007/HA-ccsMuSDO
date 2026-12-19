@@ -258,3 +258,7 @@ delete_user:
       required: true
       selector:
         text:
+
+sync_time:
+  name: Sync time
+  description: Synchronize the ccsMuSDO alarm panel clock with Home Assistant's local time.

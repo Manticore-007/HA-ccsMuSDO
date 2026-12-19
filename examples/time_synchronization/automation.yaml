@@ -1,0 +1,8 @@
+- id: ccsmusdo_daily_time_sync
+  alias: "ccsMuSDO: Dagelijkse tijdsynchronisatie"
+  trigger:
+    - trigger: time
+      at: "03:00:00"
+  action:
+    - action: ccsmusdo.sync_time
+  mode: single
