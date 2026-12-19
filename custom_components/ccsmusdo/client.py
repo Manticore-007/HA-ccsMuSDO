@@ -40,6 +40,27 @@ TROUBLE_CONNECTION_LOST_WITH = 7
 TROUBLE_FAILURE_TO_COMMUNICATE_WITH_ARC = 15
 TROUBLE_LAN_LINK_DOWN = 25
 
+# User OPTIONS bitmask posities uit UsersModel.as
+USER_OPT_BYPASS = 0
+USER_OPT_SET_OUTPUTS = 1
+USER_OPT_ARM = 2
+USER_OPT_DISARM = 3
+USER_OPT_CANCEL_AUTO_ARM = 5
+USER_OPT_START_WALKTEST = 7
+USER_OPT_CHANGE_KEYPAD_SETTINGS = 9
+USER_OPT_ARM_PARTLY = 12
+USER_OPT_AREA_MASTER_CODE = 13
+USER_OPT_DURESS_CODE = 14
+USER_OPT_WEB_ACCESS = 15
+
+USER_METHOD_LABELS: dict[int, str] = {
+    1: "pin_only",
+    2: "card_first",
+    3: "card_only",
+    4: "card_and_code",
+    5: "card_or_code",
+}
+
 
 class CCSMuSDOError(Exception):
     """Basisfout voor communicatie met het ccsMuSDO-paneel."""
@@ -118,6 +139,45 @@ class OutputInfo:
 
 
 @dataclass
+class UserInfo:
+    user_id: str
+    name: str
+    pin: str = ""
+    options: int = 0
+    method: int = 1
+    areas: list[str] = field(default_factory=list)
+
+    @property
+    def method_label(self) -> str:
+        return USER_METHOD_LABELS.get(self.method, f"method_{self.method}")
+
+    def has_option(self, bit: int) -> bool:
+        return bool(self.options & (1 << bit))
+
+    def to_public_dict(self) -> dict[str, object]:
+        """Return safe user metadata without exposing raw PIN codes."""
+        return {
+            "id": self.user_id,
+            "name": self.name,
+            "method": self.method,
+            "method_label": self.method_label,
+            "options": self.options,
+            "areas": list(self.areas),
+            "bypass": self.has_option(USER_OPT_BYPASS),
+            "set_outputs": self.has_option(USER_OPT_SET_OUTPUTS),
+            "arm": self.has_option(USER_OPT_ARM),
+            "disarm": self.has_option(USER_OPT_DISARM),
+            "cancel_auto_arm": self.has_option(USER_OPT_CANCEL_AUTO_ARM),
+            "start_walktest": self.has_option(USER_OPT_START_WALKTEST),
+            "change_keypad_settings": self.has_option(USER_OPT_CHANGE_KEYPAD_SETTINGS),
+            "arm_partly": self.has_option(USER_OPT_ARM_PARTLY),
+            "area_master_code": self.has_option(USER_OPT_AREA_MASTER_CODE),
+            "duress_code": self.has_option(USER_OPT_DURESS_CODE),
+            "web_access": self.has_option(USER_OPT_WEB_ACCESS),
+        }
+
+
+@dataclass
 class LogEntryInfo:
     entry_id: int
     local_datetime: str
@@ -136,6 +196,7 @@ class PanelSnapshot:
     troubles: dict[str, TroubleInfo] = field(default_factory=dict)
     keypads: dict[str, KeypadInfo] = field(default_factory=dict)
     outputs: dict[str, OutputInfo] = field(default_factory=dict)
+    users: dict[str, UserInfo] = field(default_factory=dict)
     log_entries: list[LogEntryInfo] = field(default_factory=list)
     product: str | None = None
     version: str | None = None
@@ -582,6 +643,10 @@ class CCSMuSDOClient:
                 k: OutputInfo(**{**v.__dict__, "output_triggers": list(v.output_triggers)})
                 for k, v in (previous.outputs.items() if previous else {})
             },
+            users={
+                k: UserInfo(**{**v.__dict__, "areas": list(v.areas)})
+                for k, v in (previous.users.items() if previous else {})
+            },
             log_entries=list(previous.log_entries) if previous else [],
             product=(previous.product if previous and previous.product else self.product),
             version=(previous.version if previous and previous.version else self.version),
@@ -606,6 +671,7 @@ class CCSMuSDOClient:
                     '<QUERY type="TROUBLES"/>',
                     '<QUERY type="CONFIG" class="KEYPAD"/>',
                     '<QUERY type="CONFIG" class="OUTPUT"/>',
+                    '<QUERY type="CONFIG" class="USER"/>',
                     '<QUERY type="LOGENTRY" id="0" from="0" count="10"/>',
                 ):
                     messages.extend(
@@ -881,6 +947,126 @@ class CCSMuSDOClient:
                 await self._close_unlocked()
                 raise CCSMuSDOError(str(err)) from err
 
+    async def async_update_user(
+        self,
+        user_id: str,
+        *,
+        name: str | None = None,
+        pin: str | None = None,
+        options: int | None = None,
+        method: int | None = None,
+        areas: list[str] | None = None,
+        previous: PanelSnapshot | None = None,
+    ) -> PanelSnapshot:
+        """Maak een gebruiker aan (user_id='0') of werk een bestaande gebruiker bij."""
+        async with self._io_lock:
+            if not self._connection_enabled:
+                raise CCSMuSDODisconnectedError("Verbinding met ccsMuSDO is uitgeschakeld.")
+            try:
+                await self._ensure_authenticated_unlocked()
+                snapshot = self._new_snapshot(previous)
+
+                is_new = str(user_id).strip() in ("", "0")
+                target_id = "0" if is_new else str(user_id).strip()
+                existing = None if is_new else snapshot.users.get(target_id)
+                if not is_new and existing is None:
+                    raise CCSMuSDOError(f"Onbekende gebruiker id={target_id}")
+
+                final_name = name if name is not None else (existing.name if existing else "")
+                final_pin = (pin if pin is not None else (existing.pin if existing else "")).strip()
+                final_options = int(options) if options is not None else (existing.options if existing else 0)
+                final_method = int(method) if method is not None else (existing.method if existing else 1)
+                final_areas = [str(a).strip() for a in (areas if areas is not None else (existing.areas if existing else [])) if str(a).strip()]
+
+                if not final_name:
+                    raise CCSMuSDOError("Gebruikersnaam mag niet leeg zijn.")
+                if not final_pin.isdigit() or len(final_pin) not in (4, 6):
+                    raise CCSMuSDOError("Pincode moet uit 4 of 6 cijfers bestaan.")
+                for uid, other in snapshot.users.items():
+                    if uid != target_id and other.pin == final_pin:
+                        raise CCSMuSDOError("Deze pincode is al in gebruik door een andere gebruiker.")
+
+                areas_xml = "".join(
+                    f'<AREA id="{xml_escape(aid)}"/>' for aid in final_areas
+                )
+                update_xml = (
+                    "<CONFIG>"
+                    f'<UPDATE class="USER" id="{xml_escape(target_id)}">'
+                    f"<NAME>{xml_escape(final_name)}</NAME>"
+                    f"<PIN>{xml_escape(final_pin)}</PIN>"
+                    f"<OPTIONS>{final_options}</OPTIONS>"
+                    f"<METHOD>{final_method}</METHOD>"
+                    f"<AREAS>{areas_xml}</AREAS>"
+                    "</UPDATE>"
+                    "</CONFIG>"
+                )
+                responses = await self._send_and_read_unlocked(
+                    update_xml, wait_seconds=0.65, tail_seconds=0.05, stop_on_result=True
+                )
+                for raw in responses:
+                    err = _extract_result_error(raw)
+                    if err:
+                        raise CCSMuSDOError(err)
+
+                user_responses = await self._send_and_read_unlocked(
+                    '<QUERY type="CONFIG" class="USER"/>',
+                    wait_seconds=0.65,
+                    tail_seconds=0.05,
+                    stop_on_result=True,
+                )
+                snapshot.users = {}
+                for raw in user_responses:
+                    self._apply_xml_to_snapshot(raw, snapshot)
+
+                return snapshot
+            except CCSMuSDODisconnectedError:
+                raise
+            except Exception as err:
+                await self._close_unlocked()
+                raise CCSMuSDOError(str(err)) from err
+
+    async def async_delete_user(
+        self,
+        user_id: str,
+        previous: PanelSnapshot | None = None,
+    ) -> PanelSnapshot:
+        """Verwijder een gebruiker op basis van user_id."""
+        async with self._io_lock:
+            if not self._connection_enabled:
+                raise CCSMuSDODisconnectedError("Verbinding met ccsMuSDO is uitgeschakeld.")
+            try:
+                await self._ensure_authenticated_unlocked()
+                target_id = str(user_id).strip()
+                if not target_id or target_id == "0":
+                    raise CCSMuSDOError("Ongeldige user_id om te verwijderen.")
+
+                delete_xml = f'<CONFIG><DELETE class="USER" id="{xml_escape(target_id)}"/></CONFIG>'
+                responses = await self._send_and_read_unlocked(
+                    delete_xml, wait_seconds=0.65, tail_seconds=0.05, stop_on_result=True
+                )
+                for raw in responses:
+                    err = _extract_result_error(raw)
+                    if err:
+                        raise CCSMuSDOError(err)
+
+                snapshot = self._new_snapshot(previous)
+                user_responses = await self._send_and_read_unlocked(
+                    '<QUERY type="CONFIG" class="USER"/>',
+                    wait_seconds=0.65,
+                    tail_seconds=0.05,
+                    stop_on_result=True,
+                )
+                snapshot.users = {}
+                for raw in user_responses:
+                    self._apply_xml_to_snapshot(raw, snapshot)
+
+                return snapshot
+            except CCSMuSDODisconnectedError:
+                raise
+            except Exception as err:
+                await self._close_unlocked()
+                raise CCSMuSDOError(str(err)) from err
+
     @staticmethod
     def _apply_xml_to_snapshot(raw_xml: str, snapshot: PanelSnapshot) -> None:
         try:
@@ -1114,3 +1300,30 @@ class CCSMuSDOClient:
             )
 
             snapshot.keypads[kid] = keypad
+
+        for usr_el in root.findall(".//USER"):
+            uid = (usr_el.attrib.get("id") or "").strip()
+            if not uid:
+                continue
+            user = snapshot.users.get(uid) or UserInfo(user_id=uid, name=f"User {uid}")
+
+            name = (usr_el.findtext("NAME") or "").strip()
+            if name:
+                user.name = name
+
+            pin_el = usr_el.find("PIN")
+            if pin_el is not None and pin_el.text is not None:
+                user.pin = pin_el.text.strip()
+
+            user.options = _parse_int(usr_el.findtext("OPTIONS"), user.options)
+            user.method = _parse_int(usr_el.findtext("METHOD"), user.method)
+
+            area_refs = [
+                (a.attrib.get("id") or "").strip()
+                for a in usr_el.findall("./AREAS/AREA")
+                if (a.attrib.get("id") or "").strip()
+            ]
+            if area_refs or usr_el.find("./AREAS") is not None:
+                user.areas = area_refs
+
+            snapshot.users[uid] = user

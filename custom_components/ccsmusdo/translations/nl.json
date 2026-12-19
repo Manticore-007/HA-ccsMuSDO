@@ -45,6 +45,7 @@
       "system_state": { "name": "Systeemstatus" },
       "troubles_count": { "name": "Storingen" },
       "open_zones_count": { "name": "Open zones" },
+      "users_count": { "name": "Gebruikers" },
       "connection_uptime": { "name": "Verbindingstijd" },
       "product": { "name": "Product" },
       "version": { "name": "Versie" },

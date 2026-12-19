@@ -88,6 +88,17 @@ DIAGNOSTIC_SENSORS: tuple[CCSMuSDOSensorDescription, ...] = (
         },
     ),
     CCSMuSDOSensorDescription(
+        key="users_count",
+        translation_key="users_count",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:account-group",
+        value_fn=lambda c: len(c.users_list),
+        attributes_fn=lambda c: {
+            "users": c.users_list,
+        },
+    ),
+    CCSMuSDOSensorDescription(
         key="connection_uptime",
         translation_key="connection_uptime",
         entity_category=EntityCategory.DIAGNOSTIC,

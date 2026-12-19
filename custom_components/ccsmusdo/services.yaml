@@ -1,0 +1,260 @@
+create_user:
+  name: Create user
+  description: Create a new user on the ccsMuSDO alarm panel.
+  fields:
+    name:
+      name: Name
+      description: Display name for the user.
+      required: true
+      selector:
+        text:
+    pin:
+      name: PIN code
+      description: 4-digit or 6-digit numeric PIN code.
+      required: true
+      selector:
+        text:
+          type: password
+    method:
+      name: Access method
+      description: How the user authenticates at the keypad.
+      required: false
+      default: pin_only
+      selector:
+        select:
+          options:
+            - label: PIN Only
+              value: pin_only
+            - label: Card First
+              value: card_first
+            - label: Card Only
+              value: card_only
+            - label: Card And Code
+              value: card_and_code
+            - label: Card Or Code
+              value: card_or_code
+    areas:
+      name: Areas
+      description: List of area IDs the user can access (e.g. ["1"]).
+      required: false
+      selector:
+        object:
+    arm:
+      name: Arm
+      description: Allow user to fully arm the system.
+      required: false
+      default: true
+      selector:
+        boolean:
+    disarm:
+      name: Disarm
+      description: Allow user to disarm the system.
+      required: false
+      default: true
+      selector:
+        boolean:
+    arm_partly:
+      name: Arm partly (Stay)
+      description: Allow user to partially/stay arm the system.
+      required: false
+      default: false
+      selector:
+        boolean:
+    bypass:
+      name: Bypass zones
+      description: Allow user to bypass zones.
+      required: false
+      default: false
+      selector:
+        boolean:
+    set_outputs:
+      name: Set outputs
+      description: Allow user to manually control outputs.
+      required: false
+      default: false
+      selector:
+        boolean:
+    cancel_auto_arm:
+      name: Cancel auto-arm
+      description: Allow user to cancel an active auto-arm countdown.
+      required: false
+      default: false
+      selector:
+        boolean:
+    start_walktest:
+      name: Start walk test
+      description: Allow user to start a walk test.
+      required: false
+      default: false
+      selector:
+        boolean:
+    change_keypad_settings:
+      name: Change keypad settings
+      description: Allow user to change keypad settings.
+      required: false
+      default: false
+      selector:
+        boolean:
+    area_master_code:
+      name: Area master code
+      description: Grant area master code privileges.
+      required: false
+      default: false
+      selector:
+        boolean:
+    web_access:
+      name: Web / App access
+      description: Allow remote/app XML access for this user.
+      required: false
+      default: false
+      selector:
+        boolean:
+    duress_code:
+      name: Duress code (silent panic)
+      description: Treat this PIN as a silent duress/panic code. Leave off for normal use.
+      required: false
+      default: false
+      selector:
+        boolean:
+    options:
+      name: Raw OPTIONS bitmask (advanced)
+      description: Optional override. If provided, ignores the individual permission toggles above.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 65535
+          mode: box
+
+update_user:
+  name: Update user
+  description: Update an existing user on the ccsMuSDO alarm panel.
+  fields:
+    user_id:
+      name: User ID
+      description: ID of the user to update.
+      required: true
+      selector:
+        text:
+    name:
+      name: Name
+      description: Updated display name.
+      required: false
+      selector:
+        text:
+    pin:
+      name: PIN code
+      description: Updated 4-digit or 6-digit numeric PIN code.
+      required: false
+      selector:
+        text:
+          type: password
+    method:
+      name: Access method
+      description: Updated authentication method.
+      required: false
+      selector:
+        select:
+          options:
+            - label: PIN Only
+              value: pin_only
+            - label: Card First
+              value: card_first
+            - label: Card Only
+              value: card_only
+            - label: Card And Code
+              value: card_and_code
+            - label: Card Or Code
+              value: card_or_code
+    areas:
+      name: Areas
+      description: Updated list of area IDs (e.g. ["1"]).
+      required: false
+      selector:
+        object:
+    arm:
+      name: Arm
+      description: Allow user to fully arm the system.
+      required: false
+      selector:
+        boolean:
+    disarm:
+      name: Disarm
+      description: Allow user to disarm the system.
+      required: false
+      selector:
+        boolean:
+    arm_partly:
+      name: Arm partly (Stay)
+      description: Allow user to partially/stay arm the system.
+      required: false
+      selector:
+        boolean:
+    bypass:
+      name: Bypass zones
+      description: Allow user to bypass zones.
+      required: false
+      selector:
+        boolean:
+    set_outputs:
+      name: Set outputs
+      description: Allow user to manually control outputs.
+      required: false
+      selector:
+        boolean:
+    cancel_auto_arm:
+      name: Cancel auto-arm
+      description: Allow user to cancel an active auto-arm countdown.
+      required: false
+      selector:
+        boolean:
+    start_walktest:
+      name: Start walk test
+      description: Allow user to start a walk test.
+      required: false
+      selector:
+        boolean:
+    change_keypad_settings:
+      name: Change keypad settings
+      description: Allow user to change keypad settings.
+      required: false
+      selector:
+        boolean:
+    area_master_code:
+      name: Area master code
+      description: Grant area master code privileges.
+      required: false
+      selector:
+        boolean:
+    web_access:
+      name: Web / App access
+      description: Allow remote/app XML access for this user.
+      required: false
+      selector:
+        boolean:
+    duress_code:
+      name: Duress code (silent panic)
+      description: Treat this PIN as a silent duress/panic code.
+      required: false
+      selector:
+        boolean:
+    options:
+      name: Raw OPTIONS bitmask (advanced)
+      description: Optional override. If provided, ignores the individual permission toggles above.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 65535
+          mode: box
+
+delete_user:
+  name: Delete user
+  description: Delete a user from the ccsMuSDO alarm panel.
+  fields:
+    user_id:
+      name: User ID
+      description: ID of the user to delete.
+      required: true
+      selector:
+        text:

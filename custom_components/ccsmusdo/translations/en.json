@@ -45,6 +45,7 @@
       "system_state": { "name": "System state" },
       "troubles_count": { "name": "Troubles" },
       "open_zones_count": { "name": "Open zones" },
+      "users_count": { "name": "Users" },
       "connection_uptime": { "name": "Connection uptime" },
       "product": { "name": "Product" },
       "version": { "name": "Version" },

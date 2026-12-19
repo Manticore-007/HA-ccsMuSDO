@@ -351,6 +351,18 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         return get_open_zones(self.data)
 
     @property
+    def users_list(self) -> list[dict[str, Any]]:
+        if not self.data or not self.data.users:
+            return []
+        return [
+            user.to_public_dict()
+            for user in sorted(
+                self.data.users.values(),
+                key=lambda u: int(u.user_id) if u.user_id.isdigit() else 999999,
+            )
+        ]
+
+    @property
     def troubles_list(self) -> list[dict[str, Any]]:
         if not self.data:
             return []
@@ -573,4 +585,40 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
             raise UpdateFailed(str(err)) from err
 
         self._keypad_write_until = time.monotonic() + 3.0
+        self.async_set_updated_data(snapshot)
+
+    async def async_update_user(
+        self,
+        user_id: str,
+        *,
+        name: str | None = None,
+        pin: str | None = None,
+        options: int | None = None,
+        method: int | None = None,
+        areas: list[str] | None = None,
+    ) -> None:
+        try:
+            snapshot = await self.client.async_update_user(
+                user_id=user_id,
+                name=name,
+                pin=pin,
+                options=options,
+                method=method,
+                areas=areas,
+                previous=self.data,
+            )
+        except CCSMuSDOError as err:
+            raise UpdateFailed(str(err)) from err
+
+        self.async_set_updated_data(snapshot)
+
+    async def async_delete_user(self, user_id: str) -> None:
+        try:
+            snapshot = await self.client.async_delete_user(
+                user_id=user_id,
+                previous=self.data,
+            )
+        except CCSMuSDOError as err:
+            raise UpdateFailed(str(err)) from err
+
         self.async_set_updated_data(snapshot)
