@@ -1,0 +1,37 @@
+alias: CCS7100 - Bij opstarten of reload naar Virtueel keypad
+description: >
+  Schakelt zowel na een HA-herstart als na het herladen van ccsmusdo de
+  sessiemodus naar Virtueel keypad en zet de verbinding aan.
+triggers:
+  - trigger: homeassistant
+    event: start
+  - trigger: state
+    entity_id: select.ccs7100_sessiemodus #edit to your entity
+    from:
+      - unavailable
+      - unknown
+    to:
+      - xml
+      - keypad
+conditions:
+  - condition: template
+    value_template: > #edit to your entity
+      {{ states('select.ccs7100_sessiemodus') not in ['unavailable', 'unknown', 
+      'keypad'] }}
+actions:
+  - action: switch.turn_off
+    target:
+      entity_id: switch.ccs7100_verbinding #edit to your entity
+  - delay:
+      seconds: 2
+  - action: select.select_option
+    target:
+      entity_id: select.ccs7100_sessiemodus #edit to your entity
+    data:
+      option: keypad
+  - delay:
+      seconds: 2
+  - action: switch.turn_on
+    target:
+      entity_id: switch.ccs7100_verbinding #edit to your entity
+mode: single
