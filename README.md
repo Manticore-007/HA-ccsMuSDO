@@ -10,6 +10,7 @@ A Home Assistant integration for ccsMuSDO — the burglary alarm system series b
 - **Controls:** (Dis)arming the system, toggle outputs, configure colors of the keypads, bypass inputs, toggle connection.
 - **Sensors:** Inputs, outputs, latest log entry, product, troubles, system state, UDID, time connected, firmware version.
 - **Actions:** User management; creating, update and delete users. Virtual Keypad.
+- **Card:** Custom card based on the CCS4010 for the virtual keypad.
 
 ## Installation
 ### Marketplace

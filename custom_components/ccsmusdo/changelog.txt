@@ -19,3 +19,4 @@ Feature: add user management via actions
 Feature: add time synchronization
 Feature: add mbus devices to diagnostics
 Feature: add virtual keypad via actions
+Feature: add virtual keypad card
