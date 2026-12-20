@@ -3,7 +3,9 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 import logging
 import time
+import asyncio
 from typing import Any
+from .keypad import KeypadState, VirtualKeypad
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
@@ -300,6 +302,15 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         self.entry = entry
         self._keypad_write_until: float = 0.0
         self._output_write_until: float = 0.0
+        self.keypad: VirtualKeypad | None = None
+        self.keypad_state: KeypadState | None = None
+        self._mode_lock = asyncio.Lock()
+        self.session_mode: str = "xml"  # "xml" | "keypad"
+
+    def set_keypad_state(self, state: KeypadState) -> None:
+        """Store latest keypad state and notify entities without polling."""
+        self.keypad_state = state
+        self.async_update_listeners()
 
     @property
     def connection_enabled(self) -> bool:
@@ -451,8 +462,38 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
             "systemIsReadyToArmTroubles",
         }
 
+    async def async_set_session_mode(self, mode: str) -> None:
+        """Switch exclusively between XML polling and VirtualKeypad hijacking."""
+        if mode not in ("xml", "keypad"):
+            raise ValueError(f"Unsupported session mode: {mode}")
+
+        async with self._mode_lock:
+            if mode == "keypad":
+                # 1. XML-sessie netjes sluiten en polling pauzeren
+                await self.client.set_connection_enabled(False)
+                await asyncio.sleep(0.75)
+
+                # 2. Virtueel keypad starten
+                if self.keypad is not None:
+                    await self.keypad.start()
+
+                self.session_mode = "keypad"
+                self.async_update_listeners()
+                return
+
+            # mode == "xml"
+            # 1. Keypad en reconnect-lus volledig stoppen
+            if self.keypad is not None:
+                await self.keypad.stop()
+            await asyncio.sleep(0.75)
+
+            # 2. XML-verbinding weer aanzetten en direct verversen
+            await self.client.set_connection_enabled(True)
+            self.session_mode = "xml"
+            await self.async_request_refresh()
+
     async def _async_update_data(self) -> PanelSnapshot:
-        if not self.client.connection_enabled:
+        if self.session_mode == "keypad" or not self.client.connection_enabled:
             if self.data is not None:
                 self.data.session_started_at = None
                 return self.data
@@ -643,8 +684,8 @@ class CCSMuSDODataCoordinator(DataUpdateCoordinator[PanelSnapshot]):
         self.async_set_updated_data(snapshot)
 
     async def async_sync_time(self) -> None:
-            """Synchronize the panel clock with Home Assistant's local time."""
-            try:
-                await self.client.async_sync_time()
-            except CCSMuSDOError as err:
-                raise UpdateFailed(str(err)) from err
+        """Synchronize the panel clock with Home Assistant's local time."""
+        try:
+            await self.client.async_sync_time()
+        except CCSMuSDOError as err:
+            raise UpdateFailed(str(err)) from err

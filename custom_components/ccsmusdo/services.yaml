@@ -262,3 +262,33 @@ delete_user:
 sync_time:
   name: Sync time
   description: Synchronize the ccsMuSDO alarm panel clock with Home Assistant's local time.
+
+send_key:
+  name: Send keypad key
+  description: Send a single key name or a key sequence to the hijacked virtual keypad.
+  fields:
+    entry_id:
+      name: Config entry ID
+      description: Optional target config entry ID when multiple panels are configured.
+      selector:
+        text:
+    key:
+      name: Key
+      description: Single key name from KNOWN_KEYS (e.g., 1, enter, esc, f1, police).
+      selector:
+        text:
+    sequence:
+      name: Sequence
+      description: List of key names to send in order (e.g., ["1", "2", "3", "4", "enter"]).
+      selector:
+        object:
+    delay:
+      name: Delay (seconds)
+      description: Pause between keys when sending a sequence.
+      default: 0.25
+      selector:
+        number:
+          min: 0
+          max: 5
+          step: 0.05
+          unit_of_measurement: s

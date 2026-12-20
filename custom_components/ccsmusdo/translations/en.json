@@ -36,6 +36,15 @@
     }
   },
   "entity": {
+    "select": {
+      "session_mode": {
+        "name": "Session mode",
+        "state": {
+          "xml": "Integration (XML)",
+          "keypad": "Virtual keypad"
+        }
+      }
+    },
     "alarm_control_panel": {
       "alarm": {
         "name": "Alarm"
@@ -47,6 +56,21 @@
       }
     },
     "sensor": {
+      "keypad_line_1": {
+        "name": "Keypad line 1"
+      },
+      "keypad_line_2": {
+        "name": "Keypad line 2"
+      },
+      "keypad_lcd": {
+        "name": "Keypad LCD"
+      },
+      "keypad_led_hex": {
+        "name": "Keypad LED status"
+      },
+      "keypad_last_error": {
+        "name": "Keypad last error"
+      },
       "system_state": {
         "name": "System state"
       },

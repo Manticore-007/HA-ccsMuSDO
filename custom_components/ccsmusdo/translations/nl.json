@@ -36,6 +36,15 @@
     }
   },
   "entity": {
+    "select": {
+      "session_mode": {
+        "name": "Sessiemodus",
+        "state": {
+          "xml": "Integratie (XML)",
+          "keypad": "Virtueel keypad"
+        }
+      }
+    },
     "alarm_control_panel": {
       "alarm": {
         "name": "Alarm"
@@ -47,6 +56,21 @@
       }
     },
     "sensor": {
+      "keypad_line_1": {
+        "name": "Toetsenpaneel regel 1"
+      },
+      "keypad_line_2": {
+        "name": "Toetsenpaneel regel 2"
+      },
+      "keypad_lcd": {
+        "name": "Toetsenpaneel LCD"
+      },
+      "keypad_led_hex": {
+        "name": "Toetsenpaneel LED-status"
+      },
+      "keypad_last_error": {
+        "name": "Toetsenpaneel laatste fout"
+      },
       "system_state": {
         "name": "Systeemstatus"
       },

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Callable
+from .keypad import KeypadState
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -148,6 +149,53 @@ DIAGNOSTIC_SENSORS: tuple[CCSMuSDOSensorDescription, ...] = (
     ),
 )
 
+KEYPAD_SENSORS: tuple[CCSMuSDOSensorDescription, ...] = (
+    CCSMuSDOSensorDescription(
+        key="keypad_line_1",
+        translation_key="keypad_line_1",
+        icon="mdi:television-classic",
+        value_fn=lambda c: c.keypad_state.line1 if c.keypad_state else None,
+    ),
+    CCSMuSDOSensorDescription(
+        key="keypad_line_2",
+        translation_key="keypad_line_2",
+        icon="mdi:television-classic",
+        value_fn=lambda c: c.keypad_state.line2 if c.keypad_state else None,
+    ),
+    CCSMuSDOSensorDescription(
+        key="keypad_lcd",
+        translation_key="keypad_lcd",
+        icon="mdi:monitor-dashboard",
+        value_fn=lambda c: c.keypad_state.lcd_text if c.keypad_state else None,
+        attributes_fn=lambda c: {
+            "connected": bool(c.keypad_state and c.keypad_state.connected),
+            "led_hex": c.keypad_state.led_hex if c.keypad_state else "",
+            "led_bits": (
+                " ".join(f"{b:08b}" for b in c.keypad_state.led_bytes)
+                if c.keypad_state and c.keypad_state.led_bytes
+                else ""
+            ),
+        },
+    ),
+    CCSMuSDOSensorDescription(
+        key="keypad_led_hex",
+        translation_key="keypad_led_hex",
+        icon="mdi:led-strip",
+        value_fn=lambda c: (
+            c.keypad_state.led_hex
+            if c.keypad_state and c.keypad_state.led_bytes
+            else None
+        ),
+    ),
+    CCSMuSDOSensorDescription(
+        key="keypad_last_error",
+        translation_key="keypad_last_error",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        icon="mdi:alert-circle-outline",
+        value_fn=lambda c: c.keypad_state.last_error if c.keypad_state else None,
+    ),
+)
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -156,10 +204,16 @@ async def async_setup_entry(
 ) -> None:
     coordinator = entry.runtime_data
     entities: list[SensorEntity] = [
-        CCSMuSDODiagnosticSensor(coordinator, entry, description)
-        for description in DIAGNOSTIC_SENSORS
+        *(
+            CCSMuSDODiagnosticSensor(coordinator, entry, description)
+            for description in DIAGNOSTIC_SENSORS
+        ),
+        CCSMuSDOLatestLogSensor(coordinator, entry),
+        *(
+            CCSMuSDODiagnosticSensor(coordinator, entry, description)
+            for description in KEYPAD_SENSORS
+        ),
     ]
-    entities.append(CCSMuSDOLatestLogSensor(coordinator, entry))
 
     snapshot: PanelSnapshot | None = coordinator.data
     if snapshot:
@@ -194,6 +248,15 @@ class CCSMuSDODiagnosticSensor(
 
     @property
     def available(self) -> bool:
+        if self.entity_description.key == "keypad_last_error":
+            return bool(super().available and self.coordinator.connection_enabled)
+        if self.entity_description.key.startswith("keypad_"):
+            return bool(
+                super().available
+                and self.coordinator.connection_enabled
+                and self.coordinator.keypad_state is not None
+                and self.coordinator.keypad_state.connected
+            )
         return bool(
             super().available
             and self.coordinator.connection_enabled

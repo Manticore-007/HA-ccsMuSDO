@@ -1,25 +1,19 @@
+"""Home Assistant integration setup for HA-ccsMuSDO."""
+
 from __future__ import annotations
+
+import logging
 
 import voluptuous as vol
 
 from homeassistant.const import CONF_HOST, CONF_PIN, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.network import get_url
 
-from .client import (
-    CCSMuSDOClient,
-    USER_OPT_AREA_MASTER_CODE,
-    USER_OPT_ARM,
-    USER_OPT_ARM_PARTLY,
-    USER_OPT_BYPASS,
-    USER_OPT_CANCEL_AUTO_ARM,
-    USER_OPT_CHANGE_KEYPAD_SETTINGS,
-    USER_OPT_DISARM,
-    USER_OPT_DURESS_CODE,
-    USER_OPT_SET_OUTPUTS,
-    USER_OPT_START_WALKTEST,
-    USER_OPT_WEB_ACCESS,
-)
+from .keypad import KNOWN_KEYS, VirtualKeypad
+from .client import CCSMuSDOClient
 from .const import (
     CONF_DEVICE_KEY,
     CONF_SCAN_INTERVAL,
@@ -27,7 +21,10 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
+
 from .coordinator import CCSMuSDOConfigEntry, CCSMuSDODataCoordinator
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [
     Platform.ALARM_CONTROL_PANEL,
@@ -35,199 +32,135 @@ PLATFORMS: list[Platform] = [
     Platform.LIGHT,
     Platform.SENSOR,
     Platform.SWITCH,
+    Platform.SELECT,
 ]
 
-SERVICE_CREATE_USER = "create_user"
-SERVICE_UPDATE_USER = "update_user"
-SERVICE_DELETE_USER = "delete_user"
-SERVICE_SYNC_TIME = "sync_time"
+SERVICE_SEND_KEY = "send_key"
+ATTR_KEY = "key"
+ATTR_SEQUENCE = "sequence"
+ATTR_DELAY = "delay"
+ATTR_ENTRY_ID = "entry_id"
 
-_METHOD_MAP: dict[str, int] = {
-    "pin_only": 1,
-    "card_first": 2,
-    "card_only": 3,
-    "card_and_code": 4,
-    "card_or_code": 5,
-}
-
-_PERMISSION_BITS: dict[str, int] = {
-    "bypass": USER_OPT_BYPASS,
-    "set_outputs": USER_OPT_SET_OUTPUTS,
-    "arm": USER_OPT_ARM,
-    "disarm": USER_OPT_DISARM,
-    "cancel_auto_arm": USER_OPT_CANCEL_AUTO_ARM,
-    "start_walktest": USER_OPT_START_WALKTEST,
-    "change_keypad_settings": USER_OPT_CHANGE_KEYPAD_SETTINGS,
-    "arm_partly": USER_OPT_ARM_PARTLY,
-    "area_master_code": USER_OPT_AREA_MASTER_CODE,
-    "duress_code": USER_OPT_DURESS_CODE,
-    "web_access": USER_OPT_WEB_ACCESS,
-}
-
-
-def _coerce_method(value: int | str) -> int:
-    if isinstance(value, int):
-        if 1 <= value <= 5:
-            return value
-        raise vol.Invalid("method must be between 1 and 5")
-    text = str(value).strip().lower()
-    if text in _METHOD_MAP:
-        return _METHOD_MAP[text]
-    if text.isdigit() and 1 <= int(text) <= 5:
-        return int(text)
-    raise vol.Invalid(f"Invalid access method: {value}")
-
-
-def _resolve_options(data: dict, base_options: int = 0) -> int | None:
-    if "options" in data and data["options"] is not None:
-        return int(data["options"])
-
-    touched = False
-    opts = base_options
-    for field_name, bit in _PERMISSION_BITS.items():
-        if field_name in data and data[field_name] is not None:
-            touched = True
-            if data[field_name]:
-                opts |= 1 << bit
-            else:
-                opts &= ~(1 << bit)
-
-    return opts if touched else None
-
-
-_PERMISSION_SCHEMA_FIELDS = {
-    vol.Optional(name): cv.boolean for name in _PERMISSION_BITS
-}
-
-_CREATE_USER_SCHEMA = vol.Schema(
+SEND_KEY_SCHEMA = vol.Schema(
     {
-        vol.Required("name"): cv.string,
-        vol.Required("pin"): cv.string,
-        vol.Optional("method", default="pin_only"): _coerce_method,
-        vol.Optional("options"): vol.All(vol.Coerce(int), vol.Range(min=0, max=65535)),
-        vol.Optional("areas"): vol.All(cv.ensure_list, [cv.string]),
-        **_PERMISSION_SCHEMA_FIELDS,
-    }
-)
-
-_UPDATE_USER_SCHEMA = vol.Schema(
-    {
-        vol.Required("user_id"): cv.string,
-        vol.Optional("name"): cv.string,
-        vol.Optional("pin"): cv.string,
-        vol.Optional("method"): _coerce_method,
-        vol.Optional("options"): vol.All(vol.Coerce(int), vol.Range(min=0, max=65535)),
-        vol.Optional("areas"): vol.All(cv.ensure_list, [cv.string]),
-        **_PERMISSION_SCHEMA_FIELDS,
-    }
-)
-
-_DELETE_USER_SCHEMA = vol.Schema(
-    {
-        vol.Required("user_id"): cv.string,
-    }
+        vol.Optional(ATTR_ENTRY_ID): cv.string,
+        vol.Exclusive(ATTR_KEY, "payload"): cv.string,
+        vol.Exclusive(ATTR_SEQUENCE, "payload"): vol.All(cv.ensure_list, [cv.string]),
+        vol.Optional(ATTR_DELAY, default=0.25): vol.All(
+            vol.Coerce(float), vol.Range(min=0.0, max=5.0)
+        ),
+    },
+    required=True,
 )
 
 
-def _get_active_coordinator(hass: HomeAssistant) -> CCSMuSDODataCoordinator:
-    entries = hass.config_entries.async_entries(DOMAIN)
-    for entry in entries:
-        if hasattr(entry, "runtime_data") and entry.runtime_data is not None:
-            return entry.runtime_data
-    raise RuntimeError("No active ccsMuSDO integration entry found.")
+def _resolve_local_ip(hass: HomeAssistant, entry: CCSMuSDOConfigEntry) -> str:
+    """Resolve the local IP the panel should dial back to."""
+    if configured := entry.options.get("local_ip") or entry.data.get("local_ip"):
+        return str(configured)
+    try:
+        internal_url = get_url(hass, prefer_external=False)
+        host = internal_url.split("://", 1)[-1].split(":", 1)[0].strip("/")
+        if host:
+            return host
+    except Exception:  # noqa: BLE001
+        pass
+    return "0.0.0.0"
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: CCSMuSDOConfigEntry) -> bool:
-    """Zet ASB Security ccsMuSDO op vanuit een config entry."""
+    """Set up HA-ccsMuSDO from a config entry."""
+    panel_ip = entry.data[CONF_HOST]
+    xml_port = int(entry.options.get(CONF_PORT, entry.data.get(CONF_PORT, 20002)))
+    hijack_port = int(entry.options.get("hijack_port", entry.data.get("hijack_port", 20000)))
+    local_ip = _resolve_local_ip(hass, entry)
+    callback_port = int(entry.options.get("listen_port", entry.data.get("listen_port", 23456)))
+    keypad_id = int(entry.options.get("keypad_id", entry.data.get("keypad_id", 1)))
+    scan_interval = int(
+        entry.options.get(CONF_SCAN_INTERVAL, entry.data.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
+    )
+
     client = CCSMuSDOClient(
-        host=entry.data[CONF_HOST],
-        pincode=entry.data[CONF_PIN],
-        device_key=entry.data[CONF_DEVICE_KEY],
-        port=entry.data.get(CONF_PORT, DEFAULT_PORT),
+        host=panel_ip,
+        pincode=entry.data.get(CONF_PIN, ""),
+        device_key=entry.data.get(CONF_DEVICE_KEY, ""),
+        port=xml_port,
     )
-
-    coordinator = CCSMuSDODataCoordinator(
-        hass=hass,
-        client=client,
-        entry=entry,
-        scan_interval=entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
-    )
-
-    await coordinator.async_config_entry_first_refresh()
-
+    coordinator = CCSMuSDODataCoordinator(hass, client, entry, scan_interval)
     entry.runtime_data = coordinator
 
+    await coordinator.async_config_entry_first_refresh()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
-    if not hass.services.has_service(DOMAIN, SERVICE_CREATE_USER):
-        async def _handle_create_user(call: ServiceCall) -> None:
-            coord = _get_active_coordinator(hass)
-            options = _resolve_options(call.data, base_options=0)
-            await coord.async_update_user(
-                user_id="0",
-                name=call.data["name"],
-                pin=call.data["pin"],
-                method=call.data.get("method", 1),
-                options=0 if options is None else options,
-                areas=call.data.get("areas"),
-            )
+    keypad = VirtualKeypad(
+        panel_ip=panel_ip,
+        local_ip=local_ip,
+        panel_port=hijack_port,
+        listen_port=callback_port,
+        keypad_id=keypad_id,
+        on_state_change=lambda s: hass.loop.call_soon_threadsafe(
+            coordinator.set_keypad_state, s
+        ),
+    )
+    coordinator.keypad = keypad
+    ##await keypad.start()
 
-        async def _handle_update_user(call: ServiceCall) -> None:
-            coord = _get_active_coordinator(hass)
-            user_id = call.data["user_id"]
-            existing = coord.data.users.get(user_id) if coord.data else None
-            base_options = existing.options if existing else 0
-            options = _resolve_options(call.data, base_options=base_options)
-            await coord.async_update_user(
-                user_id=user_id,
-                name=call.data.get("name"),
-                pin=call.data.get("pin"),
-                method=call.data.get("method"),
-                options=options,
-                areas=call.data.get("areas"),
-            )
-
-        async def _handle_delete_user(call: ServiceCall) -> None:
-            coord = _get_active_coordinator(hass)
-            await coord.async_delete_user(user_id=call.data["user_id"])
-
-        async def _handle_sync_time(call: ServiceCall) -> None:
-            coord = _get_active_coordinator(hass)
-            await coord.async_sync_time()
-
-        hass.services.async_register(
-            DOMAIN, SERVICE_CREATE_USER, _handle_create_user, schema=_CREATE_USER_SCHEMA
-        )
-        hass.services.async_register(
-            DOMAIN, SERVICE_UPDATE_USER, _handle_update_user, schema=_UPDATE_USER_SCHEMA
-        )
-        hass.services.async_register(
-            DOMAIN, SERVICE_DELETE_USER, _handle_delete_user, schema=_DELETE_USER_SCHEMA
-        )
-        hass.services.async_register(
-            DOMAIN, SERVICE_SYNC_TIME, _handle_sync_time
-        )
-
+    _register_services(hass)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: CCSMuSDOConfigEntry) -> bool:
-    """Verwijder platforms en sluit de TCP-verbinding netjes af."""
-    unload_ok = await hass.config_entries.unload_platforms(entry, PLATFORMS)
-    if unload_ok:
-        await entry.runtime_data.client.close()
-        remaining = [
-            e for e in hass.config_entries.async_entries(DOMAIN) if e.entry_id != entry.entry_id
-        ]
-        if not remaining:
-            hass.services.async_remove(DOMAIN, SERVICE_CREATE_USER)
-            hass.services.async_remove(DOMAIN, SERVICE_UPDATE_USER)
-            hass.services.async_remove(DOMAIN, SERVICE_DELETE_USER)
-            hass.services.async_remove(DOMAIN, SERVICE_SYNC_TIME)
+    """Unload a config entry and stop the virtual keypad session."""
+    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    coordinator = entry.runtime_data
+    if coordinator is not None and coordinator.keypad is not None:
+        await coordinator.keypad.stop()
     return unload_ok
 
 
-async def _async_update_listener(hass: HomeAssistant, entry: CCSMuSDOConfigEntry) -> None:
-    """Herlaad de integratie bij gewijzigde opties."""
-    await hass.config_entries.async_reload(entry.entry_id)
+def _register_services(hass: HomeAssistant) -> None:
+    """Register domain services once."""
+    if hass.services.has_service(DOMAIN, SERVICE_SEND_KEY):
+        return
+
+    async def _handle_send_key(call: ServiceCall) -> None:
+        target_entry_id: str | None = call.data.get(ATTR_ENTRY_ID)
+        entries: list[CCSMuSDOConfigEntry] = hass.config_entries.async_entries(DOMAIN)
+        if not entries:
+            raise HomeAssistantError("No ccsMuSDO config entries are loaded.")
+
+        if target_entry_id:
+            entry = next((e for e in entries if e.entry_id == target_entry_id), None)
+            if entry is None:
+                raise HomeAssistantError(f"Unknown entry_id: {target_entry_id}")
+        else:
+            entry = entries[0]
+
+        coordinator = entry.runtime_data
+        if coordinator.session_mode != "keypad":
+            raise HomeAssistantError(
+                "Schakel eerst de sessiemodus naar 'keypad'."
+            )
+
+        keypad = coordinator.keypad
+        if keypad is None or not keypad.is_connected:
+            raise HomeAssistantError("Virtual keypad is not currently connected.")
+
+        delay: float = call.data[ATTR_DELAY]
+        try:
+            if (key := call.data.get(ATTR_KEY)) is not None:
+                norm = key.strip().lower()
+                if norm not in KNOWN_KEYS:
+                    raise HomeAssistantError(f"Unknown keypad key: {key!r}")
+                await keypad.send_key(norm)
+            elif (seq := call.data.get(ATTR_SEQUENCE)) is not None:
+                await keypad.send_sequence(seq, delay=delay)
+        except (ValueError, ConnectionError, OSError) as err:
+            raise HomeAssistantError(f"Failed to send keypad input: {err}") from err
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SEND_KEY,
+        _handle_send_key,
+        schema=SEND_KEY_SCHEMA,
+    )
