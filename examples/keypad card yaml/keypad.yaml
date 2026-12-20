@@ -1,0 +1,875 @@
+type: custom:button-card
+show_icon: false
+show_name: false
+show_state: false
+triggers_update:
+  - sensor.ccs7100_toetsenpaneel_regel_1
+  - sensor.ccs7100_toetsenpaneel_regel_2
+  - sensor.ccs7100_toetsenpaneel_led_status
+tap_action:
+  action: none
+styles:
+  custom_fields:
+    lcd:
+      - width: 80%
+      - height: 70%
+      - display: flex
+      - align-items: center
+      - justify-content: center
+      - overflow: visible
+    brand:
+      - justify-self: center
+      - align-self: center
+      - margin: 5% 0 0 0
+  card:
+    - padding: 0
+    - border-radius: 10px
+    - overflow: hidden
+    - background: |
+        linear-gradient(135deg,
+          rgba(215,215,215,0.92) 0%,
+          rgba(95,95,95,0.95) 26%,
+          rgba(35,35,35,0.98) 48%,
+          #050505 48.2%,
+          #000000 100%)
+    - box-shadow: 0 8px 24px rgba(0,0,0,0.45), inset 0 0 0 2px
+    - aspect-ratio: 1 / 1
+    - max-width: 420px
+    - margin: 0 auto
+  grid:
+    - grid-template-areas: >
+        "brand brand brand brand brand" "left  lcd   lcd   lcd   right" "esc  
+        lcd   lcd   lcd   enter" "f1    n1    n2    n3    led_ok" "f2    n4   
+        n5    n6    led_lock" "f3    n7    n8    n9    led_warn" "pol   empty
+        n0    emp2  fire"
+    - grid-template-columns: 18% 21% 22% 21% 18%
+    - grid-template-rows: 13% 11% 12% 13% 13% 13% 25%
+    - width: 100%
+    - height: 100%
+    - align-items: center
+    - justify-items: center
+custom_fields:
+  brand: |
+    [[[
+      return `<div style="font-family:sans-serif;font-weight:800;font-size:20px;letter-spacing:0.5px;">
+        <span style="color:#f26522;">ccs</span><span style="color:#b0b0b0;">MuSDO</span>
+      </div>`;
+    ]]]
+  lcd: |
+    [[[
+      const norm = (id) => {
+        const s = (states[id]?.state ?? '').trim();
+        return (s === 'unavailable' || s === 'unknown') ? '' : s;
+      };
+      const r1 = norm('sensor.ccs7100_toetsenpaneel_regel_1');
+      const r2 = norm('sensor.ccs7100_toetsenpaneel_regel_2');
+
+      const esc = (s) => s
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+      const isClock = /^\d{2}\/\d{2}\/\d{4}$/.test(r1) && /^\d{2}:\d{2}(:\d{2})?$/.test(r2);
+      const lineStyle = `white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: ${isClock ? 'center' : 'left'};`;
+
+      return `
+        <div style="
+          width: 100%;
+          min-width: 0;
+          min-height: 78%;
+          background: linear-gradient(180deg, #4b77be 0%, #2c528f 100%);
+          border: 2px solid #8eb4e6;
+          border-radius: 3px;
+          box-shadow: inset 0 0 10px rgba(0,0,0,0.45);
+          padding: 5px 7px;
+          box-sizing: border-box;
+          display: flex;
+          flex-direction: column;
+          justify-content: center;
+          gap: 2px;
+          font-family: 'Courier New', monospace;
+          font-size: clamp(9.5px, 2.6vw, 12.5px);
+          line-height: 1.2;
+          color: #eef6ff;
+          text-shadow: 0 0 4px rgba(200,230,255,0.6);
+          overflow: hidden;
+        ">
+          <div style="${lineStyle}">${esc(r1)}</div>
+          <div style="${lineStyle}">${esc(r2)}</div>
+        </div>
+      `;
+    ]]]
+  left:
+    card:
+      type: custom:button-card
+      show_name: false
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: left
+      styles:
+        card:
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - padding: 0
+          - width: 42px
+          - height: 34px
+        grid:
+          - grid-template-areas: '"s"'
+          - grid-template-columns: 1fr
+          - grid-template-rows: 1fr
+          - place-items: center
+        custom_fields:
+          s:
+            - place-self: center
+            - display: flex
+            - align-items: center
+            - justify-content: center
+            - margin: 0
+            - padding: 0
+      custom_fields:
+        s: >
+          [[[ return `<svg viewBox="0 0 24 24" width="26" fill="#d8eeff"><path
+          d="M20 10H10V6l-6 6 6 6v-4h10z"/></svg>`; ]]]
+  esc:
+    card:
+      type: custom:button-card
+      show_name: false
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: esc
+      styles:
+        card:
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - padding: 0
+          - width: 42px
+          - height: 34px
+        grid:
+          - grid-template-areas: '"s"'
+          - grid-template-columns: 1fr
+          - grid-template-rows: 1fr
+          - place-items: center
+        custom_fields:
+          s:
+            - place-self: center
+            - display: flex
+            - align-items: center
+            - justify-content: center
+            - margin: 0
+            - padding: 0
+      custom_fields:
+        s: >
+          [[[ return `<svg viewBox="0 0 24 24" width="26" fill="none"
+          stroke="#d8eeff" stroke-width="2"><rect x="3" y="4" width="18"
+          height="16" rx="3"/><path d="M15 12H7m0 0l3-3m-3 3l3 3"/></svg>`; ]]]
+  right:
+    card:
+      type: custom:button-card
+      show_name: false
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: right
+      styles:
+        card:
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - padding: 0
+          - width: 42px
+          - height: 34px
+        grid:
+          - grid-template-areas: '"s"'
+          - grid-template-columns: 1fr
+          - grid-template-rows: 1fr
+          - place-items: center
+        custom_fields:
+          s:
+            - place-self: center
+            - display: flex
+            - align-items: center
+            - justify-content: center
+            - margin: 0
+            - padding: 0
+      custom_fields:
+        s: >
+          [[[ return `<svg viewBox="0 0 24 24" width="26" fill="#d8eeff"><path
+          d="M4 10h10V6l6 6-6 6v-4H4z"/></svg>`; ]]]
+  enter:
+    card:
+      type: custom:button-card
+      show_name: false
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: enter
+      styles:
+        card:
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - padding: 0
+          - width: 42px
+          - height: 34px
+        grid:
+          - grid-template-areas: '"s"'
+          - grid-template-columns: 1fr
+          - grid-template-rows: 1fr
+          - place-items: center
+        custom_fields:
+          s:
+            - place-self: center
+            - display: flex
+            - align-items: center
+            - justify-content: center
+            - margin: 0
+            - padding: 0
+      custom_fields:
+        s: >
+          [[[ return `<svg viewBox="0 0 24 24" width="26" fill="#d8eeff"><path
+          d="M19 7v5H9V8l-5 5 5 5v-4h12V7z"/></svg>`; ]]]
+  f1:
+    card:
+      type: custom:button-card
+      name: F1
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: f1
+      styles:
+        card:
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - width: 44px
+          - height: 36px
+        name:
+          - color: '#d8eeff'
+          - font-weight: 700
+          - font-size: 16px
+  f2:
+    card:
+      type: custom:button-card
+      name: F2
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: f2
+      styles:
+        card:
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - width: 44px
+          - height: 36px
+        name:
+          - color: '#d8eeff'
+          - font-weight: 700
+          - font-size: 16px
+  f3:
+    card:
+      type: custom:button-card
+      name: F3
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: f3
+      styles:
+        card:
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - width: 44px
+          - height: 36px
+        name:
+          - color: '#d8eeff'
+          - font-weight: 700
+          - font-size: 16px
+  n1:
+    card:
+      type: custom:button-card
+      name: '1'
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: '1'
+      styles:
+        card:
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - width: 48px
+          - height: 40px
+        name:
+          - color: '#e8f6ff'
+          - font-weight: 800
+          - font-size: 26px
+  n2:
+    card:
+      type: custom:button-card
+      name: '2'
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: '2'
+      styles:
+        card:
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - width: 48px
+          - height: 40px
+        name:
+          - color: '#e8f6ff'
+          - font-weight: 800
+          - font-size: 26px
+  n3:
+    card:
+      type: custom:button-card
+      name: '3'
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: '3'
+      styles:
+        card:
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - width: 48px
+          - height: 40px
+        name:
+          - color: '#e8f6ff'
+          - font-weight: 800
+          - font-size: 26px
+  n4:
+    card:
+      type: custom:button-card
+      name: '4'
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: '4'
+      styles:
+        card:
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - width: 48px
+          - height: 40px
+        name:
+          - color: '#e8f6ff'
+          - font-weight: 800
+          - font-size: 26px
+  n5:
+    card:
+      type: custom:button-card
+      name: '5'
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: '5'
+      styles:
+        card:
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - width: 48px
+          - height: 40px
+        name:
+          - color: '#e8f6ff'
+          - font-weight: 800
+          - font-size: 26px
+  n6:
+    card:
+      type: custom:button-card
+      name: '6'
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: '6'
+      styles:
+        card:
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - width: 48px
+          - height: 40px
+        name:
+          - color: '#e8f6ff'
+          - font-weight: 800
+          - font-size: 26px
+  n7:
+    card:
+      type: custom:button-card
+      name: '7'
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: '7'
+      styles:
+        card:
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - width: 48px
+          - height: 40px
+        name:
+          - color: '#e8f6ff'
+          - font-weight: 800
+          - font-size: 26px
+  n8:
+    card:
+      type: custom:button-card
+      name: '8'
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: '8'
+      styles:
+        card:
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - width: 48px
+          - height: 40px
+        name:
+          - color: '#e8f6ff'
+          - font-weight: 800
+          - font-size: 26px
+  n9:
+    card:
+      type: custom:button-card
+      name: '9'
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: '9'
+      styles:
+        card:
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - width: 48px
+          - height: 40px
+        name:
+          - color: '#e8f6ff'
+          - font-weight: 800
+          - font-size: 26px
+  n0:
+    card:
+      type: custom:button-card
+      name: '0'
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: '0'
+      styles:
+        card:
+          - margin: 0 0 100% 0
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - width: 48px
+          - height: 40px
+        name:
+          - color: '#e8f6ff'
+          - font-weight: 800
+          - font-size: 26px
+  led_ok: |
+    [[[
+      const raw = (states['sensor.ccs7100_toetsenpaneel_led_status']?.state || '').trim();
+      const lower = raw.toLowerCase();
+      const byte = parseInt(raw.split(/\s+/)[0], 16);
+      const on = !Number.isNaN(byte)
+        ? (byte & 0x04) !== 0
+        : (lower.includes('groen') || lower.includes('ok') || lower.includes('ready'));
+      return `<svg viewBox="0 0 24 24" width="24" style="opacity:${on ? 1 : 0.25};filter:${on ? 'drop-shadow(0 0 5px #76ff03)' : 'none'}">
+      <path fill="none" stroke="#76ff03" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" d="M5.5 13.5 L10 18 L19.5 5.5"/>
+    </svg>`;
+    ]]]
+  led_lock: |
+    [[[
+      const raw = (states['sensor.ccs7100_toetsenpaneel_led_status']?.state || '').trim();
+      const lower = raw.toLowerCase();
+      const byte = parseInt(raw.split(/\s+/)[0], 16);
+      const on = !Number.isNaN(byte)
+        ? (byte & 0x02) !== 0
+        : (lower.includes('rood') || lower.includes('alarm') || lower.includes('arm') || lower.includes('ingeschakeld'));
+      return `<svg viewBox="0 0 24 24" width="22" style="opacity:${on ? 1 : 0.25};filter:${on ? 'drop-shadow(0 0 5px #ff3d00)' : 'none'}">
+        <path fill="#ff3d00" fill-rule="evenodd" d="M17 8.5V6.5a5 5 0 0 0-10 0v2H6a2 2 0 0 0-2 2v9.5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10.5a2 2 0 0 0-2-2h-1zm-7.5-2a2.5 2.5 0 0 1 5 0v2h-5v-2zm2.5 5.6a1.4 1.4 0 0 0-.6 2.67L10.8 18.6h2.4l-.5-1.93A1.4 1.4 0 0 0 12 12.1z"/>
+      </svg>`;
+    ]]]
+  led_warn: |
+    [[[
+      const raw = (states['sensor.ccs7100_toetsenpaneel_led_status']?.state || '').trim();
+      const lower = raw.toLowerCase();
+      const byte = parseInt(raw.split(/\s+/)[0], 16);
+      const on = !Number.isNaN(byte)
+        ? (byte & 0x01) !== 0
+        : (lower.includes('geel') || lower.includes('storing') || lower.includes('warn') || lower.includes('fault'));
+      return `<svg viewBox="0 0 24 24" width="24" style="opacity:${on ? 1 : 0.25};filter:${on ? 'drop-shadow(0 0 5px #ffc400)' : 'none'}">
+        <path fill="none" stroke="#ffc400" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M12 3.2 L22 20.4 H2 Z"/>
+        <path fill="none" stroke="#ffc400" stroke-width="2.3" stroke-linecap="round" d="M12 9.2 V14.2"/>
+        <circle cx="12" cy="17.5" r="1.35" fill="#ffc400"/>
+      </svg>`;
+    ]]]
+  pol:
+    card:
+      type: custom:button-card
+      show_name: false
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: police
+        confirmation:
+          text: Weet je zeker dat je de politietoets wilt indrukken?
+      styles:
+        card:
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - padding: 0
+          - width: 44px
+          - height: 44px
+        grid:
+          - grid-template-areas: '"s"'
+          - grid-template-columns: 1fr
+          - grid-template-rows: 1fr
+          - place-items: center
+        custom_fields:
+          s:
+            - place-self: center
+            - display: flex
+            - align-items: center
+            - justify-content: center
+            - margin: 0
+            - padding: 0
+      custom_fields:
+        s: >
+          [[[ const rawSvg = `<svg viewBox="0 0 201 201" version="1.1"
+          xmlns="http://www.w3.org/2000/svg" ><path fill="rgb(0,0,0)"
+          stroke="rgb(0,0,0)" stroke-width="1" opacity="0" d="M 0 0 L 201 0 L
+          201 201 L 0 201 L 0 0 Z M 94 19 L 96 25 Q 98 37 93 43 L 75 61 Q 69 67
+          67 78 L 68 90 L 72 101 L 67 99 L 61 91 L 41 104 L 38 107 L 38 129 L
+          101 181 L 163 129 L 163 123 L 103 173 L 100 173 L 100 166 L 160 116 Q
+          164 115 163 108 L 131 85 Q 131 97 126 103 Q 119 112 108 118 Q 104 121
+          103 127 L 107 128 L 111 135 Q 112 141 109 144 L 104 147 Q 97 148 95
+          145 L 91 141 Q 90 134 92 131 L 98 127 L 96 123 L 96 113 L 101 104 L
+          111 95 Q 118 90 120 80 L 119 77 L 119 70 L 123 70 L 124 73 L 126 74 Q
+          128 62 122 57 L 114 51 L 115 54 L 114 65 L 111 71 L 93 91 L 89 100 L
+          89 110 L 90 111 Q 92 116 88 115 L 80 104 Q 82 98 79 97 Q 79 85 83 78 L
+          97 62 L 101 55 L 102 52 L 102 39 L 108 41 L 109 42 Q 109 31 104 26 Q
+          100 20 94 19 Z " /><path fill="rgb(40,138,217)"
+          stroke="rgb(40,138,217)" stroke-width="1" opacity="1" d="M 118.5 69 L
+          121 69.5 L 118.5 70 L 118.5 69 Z " /><path fill="rgb(40,138,217)"
+          stroke="rgb(40,138,217)" stroke-width="1" opacity="1" d="M 72.5 100 L
+          73.5 102 L 71 101.5 L 72.5 100 Z " /><path fill="rgb(33,150,243)"
+          stroke="rgb(33,150,243)" stroke-width="1" opacity="1" d="M 94 19 Q
+          100.3 20.1 104 25.5 Q 108.8 31.2 109 41.5 L 107.5 41 L 102 39 L 102
+          51.5 L 101 54.5 L 97 61.5 L 83 77.5 Q 78.8 84.8 79 96.5 Q 81.5 98 80
+          103.5 L 87.5 115 L 89.5 116 L 90 110.5 L 89 109.5 L 89 99.5 L 93 90.5
+          L 111 70.5 L 114 64.5 L 115 53.5 L 114 51 L 122 56.5 Q 127.5 61.5 126
+          73.5 L 124 72.5 L 122.5 70 L 118.5 69 L 119 70.5 L 120 79.5 Q 117.6
+          89.6 110.5 95 L 101 103.5 L 96 112.5 L 96 122.5 L 98 126.5 L 92 130.5
+          Q 89.7 133.7 91 140.5 L 94.5 145 Q 97.2 147.8 103.5 147 L 109 143.5 Q
+          111.8 140.8 111 134.5 L 106.5 128 L 103 126.5 Q 103.6 120.6 107.5 118
+          Q 118.7 112.2 126 102.5 Q 131 96.5 130.5 85 L 163 107.5 Q 164.3 114.8
+          159.5 116 L 112.5 155 L 111 154.5 L 106.5 160 L 100 165.5 L 100 172.5
+          L 101.5 173 L 103 173.5 L 106.5 169 L 162.5 123 L 163 128.5 L 100.5
+          181 L 38 128.5 L 38 106.5 L 40.5 104 L 60.5 91 L 66.5 99 L 73.5 102 L
+          72 99.5 Q 66.7 91.3 67 77.5 Q 69.1 67.1 75 60.5 L 93 42.5 Q 97.7 36.6
+          96 24.5 L 94 19 Z " /></svg>`; const scale = 24 / 201; const cleaned =
+          rawSvg
+            //.replace(/<\?xml[\s\S]*?\?>/gi, '')
+            .replace(/<svg\b[^>]*>/i, `<svg viewBox="0 0 24 24" width="44" height="44" style="display:block">`)
+            //.replace(/<\/svg>\s*$/i, `</g></svg>`)
+            .replace(/(<svg\b[^>]*>)/i, `$1<g transform="scale(${scale})">`)
+            //.replace(/<path[^>]*\bd="[^"]*M\s*0\s+0\s+L\s*24\s+0\s+L\s*24\s+24[^"]*"[^>]*\/>/gi, '')
+            //.replace(/<path[^>]*\bd="[^"]*M\s*0\s+0\s+L\s*24\s+0\s+L\s*24\s+24[^"]*"[^>]*>[\s\S]*?<\/path>/gi, '')
+             // Zet alle vullingen naar #c8a24b en haal stroke weg voor een strakker icoon
+            //.replace(/\bfill="[^"]*"/gi, 'fill="#ff5722"')
+            //.replace(/\bstroke="[^"]*"/gi, 'stroke="none"');
+          return cleaned; ]]]
+  fire:
+    card:
+      type: custom:button-card
+      show_name: false
+      show_icon: false
+      tap_action:
+        action: perform-action
+        perform_action: ccsmusdo.send_key
+        data:
+          key: fire
+        confirmation:
+          text: Weet je zeker dat je de brandtoets wilt indrukken?
+      styles:
+        card:
+          - border: none
+          - background: transparent
+          - box-shadow: none
+          - padding: 0
+          - width: 44px
+          - height: 44px
+        grid:
+          - grid-template-areas: '"s"'
+          - grid-template-columns: 1fr
+          - grid-template-rows: 1fr
+          - place-items: center
+        custom_fields:
+          s:
+            - place-self: center
+            - display: flex
+            - align-items: center
+            - justify-content: center
+            - margin: 0
+            - padding: 0
+      custom_fields:
+        s: >
+          [[[ const rawSvg = `<svg viewBox="0 0 600 600" version="1.1"
+          xmlns="http://www.w3.org/2000/svg" ><path fill="rgb(0,0,0)"
+          stroke="rgb(0,0,0)" stroke-width="1" opacity="0" d="M 0 0 L 600 0 L
+          600 600 L 0 600 L 0 0 Z M 302 63 L 302 65 L 297 69 L 294 73 L 290 75 L
+          284 83 Q 285 85 282 84 Q 269 101 259 122 L 259 125 L 253 139 L 249 159
+          L 249 181 L 255 208 L 275 245 L 292 267 L 306 292 L 314 313 L 317 325
+          L 318 341 L 319 342 L 319 357 L 314 383 L 305 404 L 298 414 Q 299 416
+          296 415 L 296 418 L 291 424 L 305 433 Q 312 433 315 429 Q 318 430 317
+          428 L 344 409 L 345 407 L 348 405 L 364 388 L 368 385 L 389 356 L 405
+          323 L 411 305 L 415 284 L 417 281 L 419 255 L 402 246 L 384 241 L 386
+          251 L 386 277 L 385 278 L 384 290 L 378 309 L 375 313 L 375 316 L 361
+          339 Q 362 341 358 340 L 358 333 L 361 318 L 361 300 L 358 283 L 355
+          274 L 341 246 L 330 229 Q 331 226 328 227 L 307 195 L 296 174 L 296
+          171 L 290 157 L 287 142 L 287 118 L 291 99 L 294 94 L 295 88 L 301 74
+          L 306 66 Q 307 61 302 63 Z M 344 167 L 359 192 L 364 196 L 395 201 L
+          417 207 L 442 217 L 459 227 L 458 260 L 450 303 L 437 339 L 421 370 L
+          432 384 Q 431 386 434 385 L 443 397 Q 442 399 445 398 L 451 406 L 456
+          409 L 463 398 L 478 368 Q 481 366 479 365 L 481 363 L 485 351 L 489
+          344 L 502 297 L 506 275 L 507 259 L 508 258 L 509 238 L 510 237 L 510
+          222 L 484 204 L 456 191 L 453 191 L 438 185 L 392 173 L 374 171 L 373
+          170 L 366 170 L 365 169 L 358 169 L 357 168 L 347 168 L 344 167 Z M
+          224 173 L 187 182 L 157 192 L 130 204 L 108 219 L 104 220 L 104 239 L
+          105 240 L 108 276 L 119 326 L 135 368 L 157 408 L 160 409 L 169 398 L
+          172 396 L 175 391 L 193 371 L 179 344 L 163 300 L 157 269 L 154 226 L
+          187 211 L 191 211 L 198 207 L 218 202 L 219 201 Q 219 185 224 175 L
+          224 173 Z M 222 243 L 203 250 L 195 255 L 195 265 L 196 266 L 196 274
+          L 198 279 L 198 286 L 204 309 L 211 329 Q 226 362 249 388 L 281 417 L
+          285 406 L 289 385 L 289 371 L 286 355 L 279 336 L 267 314 L 234 267 L
+          223 245 Q 224 242 222 243 Z M 237 424 L 212 453 L 209 455 L 207 459 L
+          202 463 L 236 493 Q 238 492 237 495 L 280 522 L 307 534 L 333 523 L
+          361 506 L 379 492 L 381 492 L 411 464 L 398 448 Q 399 445 397 446 L
+          393 441 L 391 439 L 378 425 L 377 425 Q 374 424 375 427 L 371 430 L
+          369 433 L 340 456 L 310 473 L 305 473 L 300 471 L 275 456 Q 254 442
+          237 424 Z " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)"
+          stroke-width="1" opacity="0.9647058823529412" d="M 286.5 128 L 287
+          131.5 L 286 131.5 L 286.5 128 Z " /><path fill="rgb(83,57,49)"
+          stroke="rgb(83,57,49)" stroke-width="1" opacity="0.9647058823529412"
+          d="M 250.5 151 L 251 153.5 L 250 153.5 L 250.5 151 Z " /><path
+          fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 249.5 158 L 250 166.5 L 249 166.5 L
+          249.5 158 Z " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)"
+          stroke-width="1" opacity="0.9647058823529412" d="M 294.5 168 L 296
+          171.5 L 295 171.5 L 294.5 168 Z " /><path fill="rgb(83,57,49)"
+          stroke="rgb(83,57,49)" stroke-width="1" opacity="0.9647058823529412"
+          d="M 352.5 168 L 357 168.5 L 352.5 169 L 352.5 168 Z " /><path
+          fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 362.5 169 L 365 169.5 L 362.5 170 L
+          362.5 169 Z " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)"
+          stroke-width="1" opacity="0.9647058823529412" d="M 369.5 170 L 373
+          170.5 L 369.5 171 L 369.5 170 Z " /><path fill="rgb(83,57,49)"
+          stroke="rgb(83,57,49)" stroke-width="1" opacity="0.9647058823529412"
+          d="M 249.5 171 L 250 180.5 L 249 180.5 L 249.5 171 Z " /><path
+          fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 376.5 171 L 380 171.5 L 376.5 172 L
+          376.5 171 Z " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)"
+          stroke-width="1" opacity="0.9647058823529412" d="M 383.5 172 L 386
+          172.5 L 383.5 173 L 383.5 172 Z " /><path fill="rgb(83,57,49)"
+          stroke="rgb(83,57,49)" stroke-width="1" opacity="0.9647058823529412"
+          d="M 389.5 173 L 392 173.5 L 389.5 174 L 389.5 173 Z " /><path
+          fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 300.5 182 L 301.5 184 L 300.5 182 Z
+          " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 250.5 184 L 251 186.5 L 250 186.5 L
+          250.5 184 Z " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)"
+          stroke-width="1" opacity="0.9647058823529412" d="M 218.5 197 L 219
+          200.5 L 218 200.5 L 218.5 197 Z " /><path fill="rgb(83,57,49)"
+          stroke="rgb(83,57,49)" stroke-width="1" opacity="0.9647058823529412"
+          d="M 509.5 221 L 510 236.5 L 509 236.5 L 509.5 221 Z " /><path
+          fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 104.5 222 L 105 238.5 L 104 238.5 L
+          104.5 222 Z " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)"
+          stroke-width="1" opacity="0.9647058823529412" d="M 459.5 226 L 460
+          238.5 L 459 238.5 L 459.5 226 Z " /><path fill="rgb(83,57,49)"
+          stroke="rgb(83,57,49)" stroke-width="1" opacity="0.9647058823529412"
+          d="M 154.5 233 L 155 243.5 L 154 243.5 L 154.5 233 Z " /><path
+          fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 508.5 245 L 509 247.5 L 508 247.5 L
+          508.5 245 Z " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)"
+          stroke-width="1" opacity="0.9647058823529412" d="M 458.5 248 L 459
+          253.5 L 458 253.5 L 458.5 248 Z " /><path fill="rgb(83,57,49)"
+          stroke="rgb(83,57,49)" stroke-width="1" opacity="0.9647058823529412"
+          d="M 155.5 251 L 156 255.5 L 155 255.5 L 155.5 251 Z " /><path
+          fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 418.5 256 L 419 261.5 L 418 261.5 L
+          418.5 256 Z " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)"
+          stroke-width="1" opacity="0.9647058823529412" d="M 195.5 260 L 196
+          264.5 L 195 264.5 L 195.5 260 Z " /><path fill="rgb(83,57,49)"
+          stroke="rgb(83,57,49)" stroke-width="1" opacity="0.9647058823529412"
+          d="M 457.5 260 L 458 262.5 L 457 262.5 L 457.5 260 Z " /><path
+          fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 156.5 261 L 157 264.5 L 156 264.5 L
+          156.5 261 Z " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)"
+          stroke-width="1" opacity="0.9647058823529412" d="M 417.5 268 L 418
+          271.5 L 417 271.5 L 417.5 268 Z " /><path fill="rgb(83,57,49)"
+          stroke="rgb(83,57,49)" stroke-width="1" opacity="0.9647058823529412"
+          d="M 196.5 270 L 197 273.5 L 196 273.5 L 196.5 270 Z " /><path
+          fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 455.5 274 L 456 276.5 L 455 276.5 L
+          455.5 274 Z " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)"
+          stroke-width="1" opacity="0.9647058823529412" d="M 416.5 277 L 417
+          280.5 L 416 280.5 L 416.5 277 Z " /><path fill="rgb(83,57,49)"
+          stroke="rgb(83,57,49)" stroke-width="1" opacity="0.9647058823529412"
+          d="M 359.5 292 L 360 294.5 L 359 294.5 L 359.5 292 Z " /><path
+          fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 360.5 299 L 361 317.5 L 360 317.5 L
+          360.5 299 Z " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)"
+          stroke-width="1" opacity="0.9647058823529412" d="M 376.5 311 L 376
+          312.5 L 375.5 314 L 375 312.5 L 376.5 311 Z " /><path
+          fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 359.5 323 L 360 325.5 L 359 325.5 L
+          359.5 323 Z " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)"
+          stroke-width="1" opacity="0.9647058823529412" d="M 368.5 327 L 367.5
+          329 L 368.5 327 Z " /><path fill="rgb(83,57,49)"
+          stroke="rgb(83,57,49)" stroke-width="1" opacity="0.9647058823529412"
+          d="M 317.5 328 L 318 330.5 L 317 330.5 L 317.5 328 Z " /><path
+          fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 318.5 334 L 319 339.5 L 318 339.5 L
+          318.5 334 Z " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)"
+          stroke-width="1" opacity="0.9647058823529412" d="M 357.5 334 L 358
+          336.5 L 357 336.5 L 357.5 334 Z " /><path fill="rgb(83,57,49)"
+          stroke="rgb(83,57,49)" stroke-width="1" opacity="0.9647058823529412"
+          d="M 318.5 357 L 319 361.5 L 318 361.5 L 318.5 357 Z " /><path
+          fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 317.5 365 L 318 367.5 L 317 367.5 L
+          317.5 365 Z " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)"
+          stroke-width="1" opacity="0.9647058823529412" d="M 479.5 365 L 478.5
+          367 L 479.5 365 Z " /><path fill="rgb(83,57,49)"
+          stroke="rgb(83,57,49)" stroke-width="1" opacity="0.9647058823529412"
+          d="M 288.5 370 L 289 372.5 L 288 372.5 L 288.5 370 Z " /><path
+          fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 316.5 370 L 317 372.5 L 316 372.5 L
+          316.5 370 Z " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)"
+          stroke-width="1" opacity="0.9647058823529412" d="M 237.5 373 L 238.5
+          375 L 237.5 373 Z " /><path fill="rgb(83,57,49)"
+          stroke="rgb(83,57,49)" stroke-width="1" opacity="0.9647058823529412"
+          d="M 288.5 382 L 289 384.5 L 288 384.5 L 288.5 382 Z " /><path
+          fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 368.5 383 L 367.5 385 L 368.5 383 Z
+          " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 462.5 397 L 461.5 399 L 462.5 397 Z
+          " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 344.5 407 L 343.5 409 L 344.5 407 Z
+          " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 456.5 407 L 455.5 409 L 456.5 407 Z
+          " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 281.5 414 L 282 415.5 Q 280.5 418.5
+          279 415.5 L 281 415.5 L 281.5 414 Z " /><path fill="rgb(83,57,49)"
+          stroke="rgb(83,57,49)" stroke-width="1" opacity="0.9647058823529412"
+          d="M 370.5 430 L 369.5 432 L 370.5 430 Z " /><path
+          fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 303.5 431 L 304.5 433 L 303.5 431 Z
+          " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 391.5 439 L 392.5 441 L 391.5 439 Z
+          " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 208.5 455 L 207.5 457 L 208.5 455 Z
+          " /><path fill="rgb(83,57,49)" stroke="rgb(83,57,49)" stroke-width="1"
+          opacity="0.9647058823529412" d="M 382.5 489 L 380.5 492 L 382.5 489 Z
+          " /><path fill="rgb(254,86,34)" stroke="rgb(254,86,34)"
+          stroke-width="1" opacity="1" d="M 249.5 168 L 250 170.5 L 249 170.5 L
+          249.5 168 Z " /><path fill="rgb(255,87,34)" stroke="rgb(255,87,34)"
+          stroke-width="1" opacity="1" d="M 303.5 63 L 306 64.5 L 299 77.5 L 291
+          98.5 L 287 115.5 L 286 132.5 L 287 133.5 L 287 142.5 L 290 156.5 L 298
+          178.5 L 311 199.5 L 311 201.5 L 334 234.5 L 354 271.5 L 358 284.5 L
+          359 295.5 L 360 296.5 L 360 322.5 L 357 334.5 L 357 339.5 Q 358.3
+          342.3 359.5 340 L 362 338.5 Q 375 321 382 297.5 L 386 277.5 L 386
+          250.5 L 384 241 Q 403.4 245.4 419 254.5 L 418 255.5 L 417 276.5 L 414
+          292.5 L 411 304.5 L 401 331.5 Q 381.2 375.2 347.5 405 Q 329.3 421.8
+          305.5 433 L 291 423.5 Q 307.9 404.4 316 376.5 L 319 361.5 L 319 334.5
+          L 315 314.5 L 308 294.5 L 292 266.5 L 274 242.5 L 257 210.5 L 251
+          189.5 L 250 168.5 L 249 167.5 L 250 166.5 L 250 154.5 L 252 143.5 L
+          259 122.5 Q 273.3 91.3 296.5 69 L 303.5 63 Z " /><path
+          fill="rgb(255,87,34)" stroke="rgb(255,87,34)" stroke-width="1"
+          opacity="1" d="M 344.5 168 L 360.5 169 L 361.5 170 L 388.5 173 L 416.5
+          179 L 423.5 182 L 427.5 182 Q 455.3 190.2 479.5 202 L 509 220 L 509
+          244.5 L 508 245.5 L 508 256.5 L 507 257.5 L 506 273.5 L 499 308.5 L
+          494 326.5 Q 479.8 373.3 454.5 409 L 432 382 Q 429.3 383.1 430 380.5 L
+          421 369.5 L 437 339.5 L 450 302.5 L 455 282.5 L 457 264.5 L 458 263.5
+          L 460 226 L 435.5 214 L 416.5 207 L 386.5 199 L 365.5 196 L 360 192.5
+          L 344.5 168 Z " /><path fill="rgb(255,87,34)" stroke="rgb(255,87,34)"
+          stroke-width="1" opacity="1" d="M 219.5 174 L 224 174.5 L 221 181.5 L
+          218 202 L 210.5 203 L 178.5 214 L 154 226 L 154 244.5 L 155 245.5 L
+          156 265.5 L 161 287.5 L 161 289.5 L 165 306.5 L 174 332.5 L 193 370.5
+          L 159.5 409 Q 157.3 409.8 158 407.5 Q 134.1 372.4 120 327.5 L 113
+          300.5 L 108 274.5 L 107 260.5 L 106 259.5 L 106 248.5 L 105 247.5 L
+          105 222.5 L 104 221.5 L 128.5 205 L 154.5 193 L 186.5 182 L 219.5 174
+          Z " /><path fill="rgb(255,87,34)" stroke="rgb(255,87,34)"
+          stroke-width="1" opacity="1" d="M 221.5 243 Q 223.8 242.3 223 244.5 L
+          234 266.5 L 270 318.5 L 278 333.5 L 287 359.5 L 289 381.5 L 288 382.5
+          L 287 396.5 L 280.5 416 Q 263.5 404 250 388.5 L 246 382 L 243 380.5 Q
+          222 355.5 209 322.5 L 200 293.5 L 197 277.5 L 195 254.5 L 221.5 243 Z
+          " /><path fill="rgb(255,87,34)" stroke="rgb(255,87,34)"
+          stroke-width="1" opacity="1" d="M 236.5 424 Q 265.7 455.3 307.5 474 Q
+          348.3 454.8 377.5 424 L 381 430 L 385 432.5 L 399 450 Q 401.7 448.9
+          401 451.5 L 411 463.5 L 391.5 482 L 390 481.5 L 383.5 489 L 344.5 516
+          L 321.5 528 L 308.5 533 L 305.5 533 Q 244.5 508 203 463.5 L 236.5 424
+          Z " /></svg>`; const scale = 24 / 600; const cleaned = rawSvg
+            //.replace(/<\?xml[\s\S]*?\?>/gi, '')
+            .replace(/<svg\b[^>]*>/i, `<svg viewBox="0 0 24 24" width="44" height="44" style="display:block">`)
+            //.replace(/<\/svg>\s*$/i, `</g></svg>`)
+            .replace(/(<svg\b[^>]*>)/i, `$1<g transform="scale(${scale})">`)
+            //.replace(/<path[^>]*\bd="[^"]*M\s*0\s+0\s+L\s*24\s+0\s+L\s*24\s+24[^"]*"[^>]*\/>/gi, '')
+            //.replace(/<path[^>]*\bd="[^"]*M\s*0\s+0\s+L\s*24\s+0\s+L\s*24\s+24[^"]*"[^>]*>[\s\S]*?<\/path>/gi, '')
+             // Zet alle vullingen naar #c8a24b en haal stroke weg voor een strakker icoon
+            //.replace(/\bfill="[^"]*"/gi, 'fill="#ff5722"')
+            //.replace(/\bstroke="[^"]*"/gi, 'stroke="none"');
+          return cleaned; ]]]

@@ -1,6 +1,7 @@
 """Home Assistant integration setup for HA-ccsMuSDO."""
 
 from __future__ import annotations
+from pathlib import Path
 
 import logging
 
@@ -11,6 +12,8 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.network import get_url
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
 
 from .keypad import KNOWN_KEYS, VirtualKeypad
 from .client import CCSMuSDOClient
@@ -52,6 +55,16 @@ SEND_KEY_SCHEMA = vol.Schema(
     },
     required=True,
 )
+
+CARD_URL = "/ccsmusdo/ccsmusdo-keypad-card.js"
+CARD_PATH = Path(__file__).parent / "www" / "ccsmusdo-keypad-card.js"
+
+async def async_setup(hass, config):
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(CARD_URL, str(CARD_PATH), cache_headers=False)]
+    )
+    add_extra_js_url(hass, CARD_URL)
+    return True
 
 
 def _resolve_local_ip(hass: HomeAssistant, entry: CCSMuSDOConfigEntry) -> str:

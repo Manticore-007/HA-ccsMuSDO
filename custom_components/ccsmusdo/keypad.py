@@ -19,6 +19,9 @@ DES3_BLOCK_SIZE = 8
 
 _ERRORCODE_RE = re.compile(r'errorcode="(-?\d+)"')
 _CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\ufffd]")
+_LCD_TOKEN_REPLACEMENTS: tuple[tuple[str, str], ...] = (
+    ("[^]", "[↵]"),
+)
 
 KNOWN_KEYS: dict[str, int] = {
     # Digits
@@ -83,15 +86,27 @@ def _extract_errorcode(xml_text: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def _normalize_lcd_tokens(text: str) -> str:
+    """Replace panel LCD symbol placeholders such as [^] with [↵]."""
+    for src, dst in _LCD_TOKEN_REPLACEMENTS:
+        text = text.replace(src, dst)
+    return text
+
+
 def _sanitize_lcd_line(
     text: str,
     *,
     keep_trailing_space: bool = False,
     keep_leading_space: bool = False,
 ) -> str:
-    """Strip non-printable LCD control bytes and replacement characters."""
+    """Strip non-printable LCD control bytes and normalize LCD tokens."""
     cleaned = _CTRL_CHARS_RE.sub(" ", text)
-    cleaned = re.sub(r" {2,}", " ", cleaned) if not (keep_leading_space or keep_trailing_space) else cleaned
+    cleaned = _normalize_lcd_tokens(cleaned)
+    cleaned = (
+        re.sub(r" {2,}", " ", cleaned)
+        if not (keep_leading_space or keep_trailing_space)
+        else cleaned
+    )
     if keep_leading_space:
         cleaned = cleaned.lstrip("\r\n")
     else:
@@ -537,12 +552,17 @@ class VirtualKeypad:
                 else:
                     raw = payload.lstrip(b"\x0a").decode("latin-1", errors="replace")
                     if len(raw) == 40 and "\n" not in raw and "\x0e" not in raw:
-                        new_l1 = _sanitize_lcd_line(raw[:20])
+                        new_l1 = _sanitize_lcd_line(raw[:20], keep_trailing_space=True)
                         new_l2 = _sanitize_lcd_line(raw[20:], keep_trailing_space=True)
+                    elif len(raw) == 32 and "\n" not in raw and "\x0e" not in raw:
+                        new_l1 = _sanitize_lcd_line(raw[:16], keep_trailing_space=True)
+                        new_l2 = _sanitize_lcd_line(raw[16:], keep_trailing_space=True)
                     elif "<" in raw and "<>" not in raw:
                         raw_l1, raw_l2 = raw.split("<", 1)
                         new_l1 = _sanitize_lcd_line(raw_l1)
-                        new_l2 = _sanitize_lcd_line("<" + raw_l2.lstrip(), keep_trailing_space=True)
+                        new_l2 = _sanitize_lcd_line(
+                            "<" + raw_l2.lstrip(), keep_trailing_space=True
+                        )
                     elif "\n" in raw:
                         raw_l1, raw_l2 = raw.split("\n", 1)
                         new_l1 = _sanitize_lcd_line(raw_l1)
