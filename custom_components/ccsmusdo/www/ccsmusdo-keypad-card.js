@@ -18,6 +18,14 @@ const KEYPAD_THEMES = {
 function _normalizeHex(value) {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
+  const shortMatch = /^#?([0-9a-fA-F]{3})$/.exec(trimmed);
+  if (shortMatch) {
+    const expanded = shortMatch[1]
+      .split("")
+      .map((ch) => ch + ch)
+      .join("");
+    return `#${expanded.toLowerCase()}`;
+  }
   const match = /^#?([0-9a-fA-F]{6})$/.exec(trimmed);
   return match ? `#${match[1].toLowerCase()}` : null;
 }
@@ -47,6 +55,156 @@ function _relativeLuminance(hex) {
     return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
   });
   return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+function _clampByte(v) {
+  return Math.max(0, Math.min(255, Math.round(v)));
+}
+
+function _rgbToHex(r, g, b) {
+  const toHex = (v) => _clampByte(v).toString(16).padStart(2, "0");
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+function _hexToRgb(hex) {
+  const norm = _normalizeHex(hex);
+  if (!norm) return { r: 47, g: 52, b: 59 };
+  const num = parseInt(norm.slice(1), 16);
+  return { r: (num >> 16) & 255, g: (num >> 8) & 255, b: num & 255 };
+}
+
+function _rgbToHsv(r, g, b) {
+  r /= 255;
+  g /= 255;
+  b /= 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  let h = 0;
+  if (d !== 0) {
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+    else if (max === g) h = ((b - r) / d + 2) / 6;
+    else h = ((r - g) / d + 4) / 6;
+  }
+  const s = max === 0 ? 0 : d / max;
+  return { h: h * 360, s, v: max };
+}
+
+function _hsvToRgb(h, s, v) {
+  h = ((h % 360) + 360) % 360;
+  const c = v * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = v - c;
+  let r1 = 0;
+  let g1 = 0;
+  let b1 = 0;
+  if (h < 60) [r1, g1, b1] = [c, x, 0];
+  else if (h < 120) [r1, g1, b1] = [x, c, 0];
+  else if (h < 180) [r1, g1, b1] = [0, c, x];
+  else if (h < 240) [r1, g1, b1] = [0, x, c];
+  else if (h < 300) [r1, g1, b1] = [x, 0, c];
+  else [r1, g1, b1] = [c, 0, x];
+  return {
+    r: (r1 + m) * 255,
+    g: (g1 + m) * 255,
+    b: (b1 + m) * 255,
+  };
+}
+
+function _hslToRgb(h, s, l) {
+  h = ((h % 360) + 360) % 360;
+  s = Math.max(0, Math.min(1, s));
+  l = Math.max(0, Math.min(1, l));
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r1 = 0;
+  let g1 = 0;
+  let b1 = 0;
+  if (h < 60) [r1, g1, b1] = [c, x, 0];
+  else if (h < 120) [r1, g1, b1] = [x, c, 0];
+  else if (h < 180) [r1, g1, b1] = [0, c, x];
+  else if (h < 240) [r1, g1, b1] = [0, x, c];
+  else if (h < 300) [r1, g1, b1] = [x, 0, c];
+  else [r1, g1, b1] = [c, 0, x];
+  return {
+    r: (r1 + m) * 255,
+    g: (g1 + m) * 255,
+    b: (b1 + m) * 255,
+  };
+}
+
+function _rgbToHsl(r, g, b) {
+  r /= 255;
+  g /= 255;
+  b /= 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  if (d === 0) return { h: 0, s: 0, l: Math.round(l * 100) };
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+  else if (max === g) h = ((b - r) / d + 2) / 6;
+  else h = ((r - g) / d + 4) / 6;
+  return {
+    h: Math.round(((h * 360) % 360 + 360) % 360),
+    s: Math.round(s * 100),
+    l: Math.round(l * 100),
+  };
+}
+
+function _formatColor(hex, mode) {
+  const norm = _normalizeHex(hex);
+  if (!norm) return "";
+  const { r, g, b } = _hexToRgb(norm);
+  if (mode === "rgb") return `rgb(${r}, ${g}, ${b})`;
+  if (mode === "hsl") {
+    const { h, s, l } = _rgbToHsl(r, g, b);
+    return `hsl(${h}, ${s}%, ${l}%)`;
+  }
+  return norm;
+}
+
+function _parseColorToHex(input) {
+  if (typeof input !== "string") return null;
+  const trimmed = input.trim();
+  if (!trimmed) return "";
+
+  const hex = _normalizeHex(trimmed);
+  if (hex) return hex;
+
+  const rgbMatch =
+    /^(?:rgb\(\s*)?(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})(?:\s*\))?$/i.exec(
+      trimmed
+    );
+  if (rgbMatch) {
+    const r = Number(rgbMatch[1]);
+    const g = Number(rgbMatch[2]);
+    const b = Number(rgbMatch[3]);
+    if ([r, g, b].every((n) => n >= 0 && n <= 255)) {
+      return _rgbToHex(r, g, b);
+    }
+    return null;
+  }
+
+  const hslMatch =
+    /^hsl\(\s*(-?\d+(?:\.\d+)?)(?:deg)?\s*[,\s]\s*(\d+(?:\.\d+)?)%\s*[,\s]\s*(\d+(?:\.\d+)?)%\s*\)$/i.exec(
+      trimmed
+    );
+  if (hslMatch) {
+    const h = Number(hslMatch[1]);
+    const s = Number(hslMatch[2]) / 100;
+    const l = Number(hslMatch[3]) / 100;
+    if (s >= 0 && s <= 1 && l >= 0 && l <= 1) {
+      const { r, g, b } = _hslToRgb(h, s, l);
+      return _rgbToHex(r, g, b);
+    }
+    return null;
+  }
+
+  return null;
 }
 
 function _buildThemeFromConfig(config) {
@@ -531,15 +689,27 @@ class CcsMusdoKeypadCardEditor extends HTMLElement {
     this._config = {};
     this._hass = null;
     this._rendered = false;
+    this._hsv = { h: 214, s: 0.2, v: 0.23 };
+    this._colorMode = "hex"; // "hex" | "rgb" | "hsl"
+    this._draggingWheel = false;
+    this._wheelRaf = null;
+    this._pendingHex = null;
+    this._colorInvalid = false;
   }
 
   setConfig(config) {
+    const normHex = _normalizeHex(config.case_color) || "";
     this._config = {
       ...config,
-      case_color: _normalizeHex(config.case_color) || "",
+      case_color: normHex,
       confirm_police: config.confirm_police !== false,
       confirm_fire: config.confirm_fire !== false,
     };
+    if (normHex && !this._draggingWheel) {
+      const { r, g, b } = _hexToRgb(normHex);
+      this._hsv = _rgbToHsv(r, g, b);
+    }
+    this._colorInvalid = false;
     this._syncValues();
   }
 
@@ -559,6 +729,76 @@ class CcsMusdoKeypadCardEditor extends HTMLElement {
         composed: true,
       })
     );
+  }
+
+  _scheduleHexEmit(hex) {
+    this._pendingHex = hex;
+    if (this._wheelRaf !== null) return;
+    this._wheelRaf = requestAnimationFrame(() => {
+      this._wheelRaf = null;
+      if (this._pendingHex === null) return;
+      const nextHex = this._pendingHex;
+      this._pendingHex = null;
+      this._colorInvalid = false;
+      this._emitConfig({ ...this._config, case_color: nextHex });
+      this._syncValues();
+    });
+  }
+
+  _drawWheelCanvas() {
+    const canvas = this.shadowRoot.getElementById("rgb_wheel");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const size = canvas.width;
+    const cx = size / 2;
+    const cy = size / 2;
+    const radius = size / 2 - 1;
+
+    ctx.clearRect(0, 0, size, size);
+
+    for (let angle = 0; angle < 360; angle += 1) {
+      const startAngle = ((angle - 1) * Math.PI) / 180;
+      const endAngle = ((angle + 1) * Math.PI) / 180;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, radius, startAngle, endAngle);
+      ctx.closePath();
+      ctx.fillStyle = `hsl(${angle}, 100%, 50%)`;
+      ctx.fill();
+    }
+
+    const satGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+    satGrad.addColorStop(0, "rgba(255, 255, 255, 1)");
+    satGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = satGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  _updateFromWheelPointer(clientX, clientY) {
+    const canvas = this.shadowRoot.getElementById("rgb_wheel");
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+
+    const cx = rect.width / 2;
+    const cy = rect.height / 2;
+    const radius = Math.min(cx, cy);
+    const dx = clientX - rect.left - cx;
+    const dy = clientY - rect.top - cy;
+
+    const dist = Math.min(radius, Math.hypot(dx, dy));
+    const sat = radius > 0 ? dist / radius : 0;
+    const hue = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
+    const val = Math.max(0.05, this._hsv.v);
+
+    this._hsv = { h: hue, s: sat, v: val };
+    const { r, g, b } = _hsvToRgb(this._hsv.h, this._hsv.s, this._hsv.v);
+    const hex = _rgbToHex(r, g, b);
+    this._scheduleHexEmit(hex);
   }
 
   _render() {
@@ -596,6 +836,17 @@ class CcsMusdoKeypadCardEditor extends HTMLElement {
           min-height: 56px;
           box-sizing: border-box;
         }
+        .color-row {
+          flex-direction: column;
+          align-items: stretch;
+          gap: 12px;
+        }
+        .color-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+        }
         .row + .row {
           border-top: 1px solid var(--divider-color, rgba(255, 255, 255, 0.08));
         }
@@ -623,21 +874,12 @@ class CcsMusdoKeypadCardEditor extends HTMLElement {
           gap: 8px;
           flex: 0 0 auto;
         }
-        input[type="color"] {
-          width: 42px;
-          height: 34px;
-          padding: 0;
-          border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.25));
-          border-radius: 8px;
-          background: transparent;
-          cursor: pointer;
-        }
-        .hex-label {
-          font-family: monospace;
-          font-size: 12px;
-          color: var(--secondary-text-color);
-          min-width: 66px;
-          text-align: right;
+        .swatch {
+          width: 24px;
+          height: 24px;
+          border-radius: 50%;
+          border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.3));
+          background: #2f343b;
         }
         .reset-btn {
           padding: 6px 10px;
@@ -648,6 +890,94 @@ class CcsMusdoKeypadCardEditor extends HTMLElement {
           font-size: 12px;
           cursor: pointer;
         }
+        .color-text-row {
+          width: 100%;
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .mode-select {
+          padding: 6px 8px;
+          border-radius: 8px;
+          border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.2));
+          background: var(--card-background-color, #1c1c1c);
+          color: var(--primary-text-color);
+          font-size: 12px;
+          cursor: pointer;
+        }
+        .color-input {
+          flex: 1 1 auto;
+          min-width: 0;
+          padding: 7px 10px;
+          border-radius: 8px;
+          border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.2));
+          background: var(--card-background-color, #1c1c1c);
+          color: var(--primary-text-color);
+          font-family: monospace;
+          font-size: 12px;
+          box-sizing: border-box;
+        }
+        .color-input.invalid {
+          border-color: var(--error-color, #ef5350);
+        }
+        .picker-body {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 12px;
+        }
+        .wheel-wrap {
+          position: relative;
+          width: 168px;
+          height: 168px;
+          touch-action: none;
+          user-select: none;
+        }
+        #rgb_wheel {
+          display: block;
+          width: 168px;
+          height: 168px;
+          border-radius: 50%;
+          box-shadow: 0 0 0 1px var(--divider-color, rgba(255, 255, 255, 0.2));
+          cursor: crosshair;
+          transition: filter 0.05s linear;
+        }
+        .wheel-thumb {
+          position: absolute;
+          width: 14px;
+          height: 14px;
+          border-radius: 50%;
+          border: 2px solid #ffffff;
+          box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.75);
+          transform: translate(-50%, -50%);
+          pointer-events: none;
+          left: 50%;
+          top: 50%;
+        }
+        .slider-row {
+          width: 100%;
+          display: flex;
+          align-items: center;
+          gap: 10px;
+        }
+        .slider-label {
+          font-size: 12px;
+          color: var(--secondary-text-color);
+          min-width: 72px;
+        }
+        input[type="range"] {
+          flex: 1 1 auto;
+          margin: 0;
+          accent-color: var(--primary-color, #03a9f4);
+          cursor: pointer;
+        }
+        .slider-val {
+          font-family: monospace;
+          font-size: 12px;
+          color: var(--secondary-text-color);
+          min-width: 38px;
+          text-align: right;
+        }
         ha-switch {
           flex: 0 0 auto;
           margin: 0;
@@ -657,15 +987,41 @@ class CcsMusdoKeypadCardEditor extends HTMLElement {
       <div class="editor">
         <div class="section-title">Uiterlijk</div>
         <div class="panel">
-          <div class="row">
-            <div class="text">
-              <span class="label">Kleur behuizing</span>
-              <span class="desc">Kies een vrije kleur met glans via de kleurkiezer</span>
+          <div class="row color-row">
+            <div class="color-header">
+              <div class="text">
+                <span class="label">Kleur behuizing</span>
+                <span class="desc">Kies via wiel, helderheid of tekst (HEX, RGB, HSL)</span>
+              </div>
+              <div class="color-controls">
+                <span class="swatch" id="case_color_swatch" aria-hidden="true"></span>
+                <button type="button" class="reset-btn" id="reset_color">Reset</button>
+              </div>
             </div>
-            <div class="color-controls">
-              <input type="color" id="case_color" value="#2f343b" aria-label="Kleur behuizing" />
-              <span class="hex-label" id="case_color_hex">standaard</span>
-              <button type="button" class="reset-btn" id="reset_color">Reset</button>
+            <div class="color-text-row">
+              <select class="mode-select" id="color_mode" aria-label="Kleurformaat">
+                <option value="hex">HEX</option>
+                <option value="rgb">RGB</option>
+                <option value="hsl">HSL</option>
+              </select>
+              <input
+                type="text"
+                class="color-input"
+                id="case_color_text"
+                placeholder="#2f343b, rgb(47, 52, 59) of hsl(215, 11%, 21%)"
+                aria-label="Kleurwaarde als tekst"
+              />
+            </div>
+            <div class="picker-body">
+              <div class="wheel-wrap" id="wheel_wrap">
+                <canvas id="rgb_wheel" width="168" height="168" aria-label="RGB kleurwiel"></canvas>
+                <div class="wheel-thumb" id="wheel_thumb"></div>
+              </div>
+              <div class="slider-row">
+                <span class="slider-label">Helderheid</span>
+                <input type="range" id="case_value" min="0" max="100" value="23" aria-label="Helderheid" />
+                <span class="slider-val" id="case_value_label">23%</span>
+              </div>
             </div>
           </div>
         </div>
@@ -690,21 +1046,84 @@ class CcsMusdoKeypadCardEditor extends HTMLElement {
       </div>
     `;
 
-    const colorInput = this.shadowRoot.getElementById("case_color");
-    const resetBtn = this.shadowRoot.getElementById("reset_color");
+    this._drawWheelCanvas();
 
-    if (colorInput) {
-      colorInput.addEventListener("input", () => {
-        const hex = _normalizeHex(colorInput.value) || "";
+    const canvas = this.shadowRoot.getElementById("rgb_wheel");
+    const valueSlider = this.shadowRoot.getElementById("case_value");
+    const resetBtn = this.shadowRoot.getElementById("reset_color");
+    const modeSelect = this.shadowRoot.getElementById("color_mode");
+    const textInput = this.shadowRoot.getElementById("case_color_text");
+
+    if (canvas) {
+      canvas.addEventListener("pointerdown", (ev) => {
+        ev.preventDefault();
+        this._draggingWheel = true;
+        canvas.setPointerCapture?.(ev.pointerId);
+        this._updateFromWheelPointer(ev.clientX, ev.clientY);
+      });
+      canvas.addEventListener("pointermove", (ev) => {
+        if (!this._draggingWheel) return;
+        this._updateFromWheelPointer(ev.clientX, ev.clientY);
+      });
+      const stopDrag = (ev) => {
+        if (!this._draggingWheel) return;
+        this._draggingWheel = false;
+        if (canvas.hasPointerCapture?.(ev.pointerId)) {
+          canvas.releasePointerCapture(ev.pointerId);
+        }
+      };
+      canvas.addEventListener("pointerup", stopDrag);
+      canvas.addEventListener("pointercancel", stopDrag);
+    }
+
+    if (valueSlider) {
+      valueSlider.addEventListener("input", () => {
+        const val = Number(valueSlider.value) / 100;
+        this._hsv = { ...this._hsv, v: val };
+        const { r, g, b } = _hsvToRgb(this._hsv.h, this._hsv.s, this._hsv.v);
+        const hex = _rgbToHex(r, g, b);
+        this._colorInvalid = false;
         this._emitConfig({ ...this._config, case_color: hex });
         this._syncValues();
       });
     }
 
+    if (modeSelect) {
+      modeSelect.addEventListener("change", () => {
+        this._colorMode = modeSelect.value;
+        this._syncValues(true);
+      });
+    }
+
+    if (textInput) {
+      const applyText = (forceFormat = false) => {
+        const parsed = _parseColorToHex(textInput.value);
+        if (parsed === null) {
+          this._colorInvalid = true;
+          textInput.classList.add("invalid");
+          return;
+        }
+        this._colorInvalid = false;
+        textInput.classList.remove("invalid");
+        if (parsed) {
+          const { r, g, b } = _hexToRgb(parsed);
+          this._hsv = _rgbToHsv(r, g, b);
+        }
+        this._emitConfig({ ...this._config, case_color: parsed });
+        this._syncValues(forceFormat);
+      };
+
+      textInput.addEventListener("input", () => applyText(false));
+      textInput.addEventListener("change", () => applyText(true));
+      textInput.addEventListener("blur", () => applyText(true));
+    }
+
     if (resetBtn) {
       resetBtn.addEventListener("click", () => {
+        this._hsv = { h: 214, s: 0.2, v: 0.23 };
+        this._colorInvalid = false;
         this._emitConfig({ ...this._config, case_color: "" });
-        this._syncValues();
+        this._syncValues(true);
       });
     }
 
@@ -716,20 +1135,54 @@ class CcsMusdoKeypadCardEditor extends HTMLElement {
       });
     });
 
-    this._syncValues();
+    this._syncValues(true);
   }
 
-  _syncValues() {
+  _syncValues(forceTextSync = false) {
     if (!this._rendered) return;
-    const colorInput = this.shadowRoot.getElementById("case_color");
-    const hexLabel = this.shadowRoot.getElementById("case_color_hex");
-    const activeHex = _normalizeHex(this._config.case_color);
+    const canvas = this.shadowRoot.getElementById("rgb_wheel");
+    const thumb = this.shadowRoot.getElementById("wheel_thumb");
+    const swatch = this.shadowRoot.getElementById("case_color_swatch");
+    const modeSelect = this.shadowRoot.getElementById("color_mode");
+    const textInput = this.shadowRoot.getElementById("case_color_text");
+    const valueSlider = this.shadowRoot.getElementById("case_value");
+    const valueLabel = this.shadowRoot.getElementById("case_value_label");
 
-    if (colorInput) {
-      colorInput.value = activeHex || "#2f343b";
+    const activeHex = _normalizeHex(this._config.case_color);
+    const pct = Math.round(this._hsv.v * 100);
+
+    if (modeSelect && modeSelect.value !== this._colorMode) {
+      modeSelect.value = this._colorMode;
     }
-    if (hexLabel) {
-      hexLabel.textContent = activeHex || "standaard";
+
+    if (canvas) {
+      canvas.style.filter = `brightness(${Math.max(0.15, this._hsv.v)})`;
+    }
+    if (thumb) {
+      const rad = (this._hsv.h * Math.PI) / 180;
+      const maxRadius = 83;
+      const dist = this._hsv.s * maxRadius;
+      const x = 84 + Math.cos(rad) * dist;
+      const y = 84 + Math.sin(rad) * dist;
+      thumb.style.left = `${x}px`;
+      thumb.style.top = `${y}px`;
+      thumb.style.background = activeHex || "#2f343b";
+    }
+    if (swatch) {
+      swatch.style.background = activeHex || "#2f343b";
+    }
+    if (textInput) {
+      textInput.classList.toggle("invalid", this._colorInvalid);
+      const isFocused = this.shadowRoot.activeElement === textInput;
+      if (forceTextSync || (!isFocused && !this._colorInvalid)) {
+        textInput.value = activeHex ? _formatColor(activeHex, this._colorMode) : "";
+      }
+    }
+    if (valueSlider && Number(valueSlider.value) !== pct) {
+      valueSlider.value = String(pct);
+    }
+    if (valueLabel) {
+      valueLabel.textContent = `${pct}%`;
     }
 
     ["confirm_police", "confirm_fire"].forEach((key) => {
